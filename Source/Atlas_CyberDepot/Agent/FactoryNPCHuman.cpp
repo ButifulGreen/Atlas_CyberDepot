@@ -6,6 +6,7 @@
 #include "Player/FactoryPlayerController.h"
 #include "Repair/RepairProgressComponent.h"
 #include "Infrastructure/FactoryKioskTerminal.h"
+#include "Infrastructure/IdleWaitingZone.h"
 #include "Visualization/VendorOrderListWidget.h"
 #include "Assignment/SmartFactoryManager.h"
 #include "NavigationSystem.h"
@@ -25,7 +26,6 @@ AFactoryNPCHuman::AFactoryNPCHuman()
 void AFactoryNPCHuman::StartPatrol()
 {
 	PatrolState = EPatrolState::Patrolling;
-	PatrolStartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
 	SetState(EAgentState::Patrolling);
 
 	AFactoryAIController* AIController = Cast<AFactoryAIController>(GetController());
@@ -126,17 +126,6 @@ void AFactoryNPCHuman::OnArrivedAtDestination()
 	GetWorldTimerManager().SetTimer(OfficeWaitTimerHandle, this, &AFactoryNPCHuman::StartPatrol, static_cast<float>(WaitSeconds), false);
 }
 
-bool AFactoryNPCHuman::TryPossessByPlayer(APlayerController* RequestingController)
-{
-	if (!RequestingController || RequestingController->GetPawn() == this)
-	{
-		return false;
-	}
-
-	RequestingController->Possess(this);
-	return true;
-}
-
 void AFactoryNPCHuman::CallToOfficeExit()
 {
 	PatrolState = EPatrolState::InOffice;
@@ -166,6 +155,15 @@ void AFactoryNPCHuman::ReleasePossession()
 void AFactoryNPCHuman::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
+
+	// 버그 수정(신규) — 배치정비 수행 중인 NPC를 그대로 빙의(가로채기 허용 정책, CanBePossessedBy 참고)하면
+	// AssignMaintenance로 이어지던 QuickCheck 순회가 끊기는데, 이걸 대기실에 알리는 코드가 없었다. 알리지
+	// 않으면 그 대기실의 MaintenanceState가 Active에 영구 고착돼 이후 어떤 배치정비도 새로 못 받는다.
+	if (AIdleWaitingZone* Zone = CurrentBatchMaintenanceZone.Get())
+	{
+		CurrentBatchMaintenanceZone = nullptr;
+		Zone->OnBatchMaintenanceInterrupted();
+	}
 
 	// 버그 수정(로깅 오탐) — AI 컨트롤러 빙의(레벨 시작 시 정상 동작)에서도 매번 경고가 찍혔다.
 	// 플레이어가 아닌 빙의는 Enhanced Input 설정 대상이 아니므로 조용히 지나간다.

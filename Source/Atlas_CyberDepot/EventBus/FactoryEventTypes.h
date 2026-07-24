@@ -266,21 +266,3 @@ struct FTrainingLogEntry
 	UPROPERTY(BlueprintReadOnly)
 	bool bIsPlayerControlled = false;
 };
-
-USTRUCT(BlueprintType)
-struct FAnomalyCodeDefinition : public FTableRowBase
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
-	FName Code;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
-	FText DisplayName;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
-	FText ManualDescription;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
-	EEventSeverity DefaultSeverity = EEventSeverity::Info;
-};

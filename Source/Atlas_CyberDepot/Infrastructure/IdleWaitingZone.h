@@ -86,7 +86,6 @@ public:
 	// 대기실의 슬롯 위치를 한 번에 모아 로봇과의 실제 거리로 그리디 최근접 매칭을 하므로, 이 대기실은
 	// 자기 슬롯들의 (SlotIndex, 위치) 목록만 제공한다(순수 조회, 부작용 없음). 실행 시 1회만 호출.
 	void GetParkingSlotLocations(TArray<TPair<int32, FVector>>& OutSlots) const;
-	bool IsAgentParked(const AFactoryAgentBase* Agent) const;
 	AFactoryAgentBase* FindRestedOccupant() const;
 	void OnRestDecayInterval();
 	bool ShouldDispatchNPCForMaintenance() const;

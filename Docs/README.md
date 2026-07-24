@@ -9,7 +9,7 @@
 | `00_DesignPrinciples.md` | 전체 설계 원칙 (§0) | 항상 먼저 숙지 |
 | `01_EventBus_DataPipeline.md` | 이벤트 버스, 이상징후/스냅샷/태스크 생명주기 이벤트 구조체 (§1) | 1단계 — Core |
 | `02_Multiplayer_RPC.md` | 플레이어 역할, RPC 레이어 (§2) | 8단계 — 멀티플레이어 |
-| `03_InventoryOrder.md` | 입출고/평판 운영 루프, 선반 포화 처리 (§3) | 6단계 — 배정/디스패치와 함께 |
+| `03_InventoryOrder.md` | 입출고 운영 루프, 선반 포화 처리 (§3) | 6단계 — 배정/디스패치와 함께 |
 | `04_Agent_AI.md` | 에이전트 베이스, AI 컨트롤러, 아틀라스/운송로봇/NPC (§4) | 2단계(베이스) → 5단계(로봇 개별 동작) |
 | `05_Repair.md` | 정비 레이어, `URepairProgressComponent` (§5) | 7단계 — 정비/고장 |
 | `06_Infrastructure.md` | 선반, 트레이, 도킹 포인트, 대기실(`AIdleWaitingZone`) (§6) | 4단계 — 인프라 |

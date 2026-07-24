@@ -118,7 +118,6 @@ public:
 	virtual AFactoryAgentBase* GetCurrentTripPartner() const override;
 	// 정비 중인 NPC(Broken)가 선반 접근을 막을 때, 대안 칸이 있으면 그리로 재할당(성공 시 true).
 	virtual bool TryHandleFinalHopBrokenBlock(AFactoryAgentBase* BrokenAgent) override;
-	bool IsEligibleForQuickCheck() const;
 	// 버그 수정(사용자 지시, 소프트 핸드오프 폐기) — InheritedSlot이 있으면 교대로 대체 아틀라스가 From이
 	// 멈춘 바로 그 슬롯/트립부터 곧장 이어받는다(존 재예약·새 슬롯 팝 없이 그 자리에서 실제 작업 위치로 이동).
 	void AcceptStationAssignment(const FStationAssignment& Assignment, const FPendingSlotReservation* InheritedSlot = nullptr);

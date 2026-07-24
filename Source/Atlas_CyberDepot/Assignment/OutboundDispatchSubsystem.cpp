@@ -6,7 +6,6 @@
 #include "Agent/FactoryAgentBase.h"
 #include "Agent/FactoryAtlasRobot.h"
 #include "Agent/FactoryTransportRobot.h"
-#include "Agent/FactoryAIController.h"
 #include "Infrastructure/StorageShelf.h"
 #include "Infrastructure/IdleWaitingZone.h"
 #include "EventBus/FactoryEventBusSubsystem.h"
@@ -267,6 +266,10 @@ void UOutboundDispatchSubsystem::DecomposeOrder(const FDeliveryOrder& Order)
 
 		TrayAssignment.RemainingCount = ReservedCount;
 		ActiveStationAssignments.Add(TrayAssignment);
+
+		// 버그 수정(사용자 지시, 2026-07-24) — 이 주문 완료 판정을 위한 작업 카운트. 선반+트레이 배정
+		// 2건과 트립(ReservedCount)개를 합산.
+		OutstandingWorkCountByOrderID.FindOrAdd(Order.OrderID) += ReservedCount + 2;
 	}
 
 	TryDispatchIdleAgents();
@@ -400,6 +403,9 @@ bool UOutboundDispatchSubsystem::TryCancelAssignmentsForOrder(const FGuid& Order
 	{
 		return A.SourceOrderID == OrderID;
 	});
+
+	// 취소된 주문은 다시는 MarkOrderCompleted를 받을 일이 없으니(이미 Cancelled로 확정) 카운트도 정리.
+	OutstandingWorkCountByOrderID.Remove(OrderID);
 
 	return true;
 }
@@ -558,6 +564,8 @@ void UOutboundDispatchSubsystem::OnStationAssignmentCompleted(const FGuid& Assig
 	const FStationAssignment Assignment = ActiveStationAssignments[Index];
 	ActiveStationAssignments.RemoveAt(Index);
 
+	DecrementOrderWorkCount(Assignment.SourceOrderID);
+
 	UGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
 	UFactoryEventBusSubsystem* EventBus = GI ? GI->GetSubsystem<UFactoryEventBusSubsystem>() : nullptr;
 	if (!EventBus)
@@ -602,6 +610,13 @@ void UOutboundDispatchSubsystem::RequeueTransportTask(const FTransportTask& Task
 
 void UOutboundDispatchSubsystem::OnTransportTaskCompleted(const FGuid& TaskID, AFactoryTransportRobot* Robot)
 {
+	// 호출 시점엔 아직 Robot->CurrentTask가 안 비워져 있다(AFactoryTransportRobot::OnTaskCompleted가
+	// 이 함수를 부른 다음에 클리어함) — SourceOrderID를 여기서 읽을 수 있는 마지막 지점.
+	if (Robot)
+	{
+		DecrementOrderWorkCount(Robot->CurrentTask.SourceOrderID);
+	}
+
 	UGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
 	UFactoryEventBusSubsystem* EventBus = GI ? GI->GetSubsystem<UFactoryEventBusSubsystem>() : nullptr;
 	if (!EventBus)
@@ -622,4 +637,30 @@ void UOutboundDispatchSubsystem::OnTransportTaskCompleted(const FGuid& TaskID, A
 	}
 
 	EventBus->PublishTaskLifecycle(Event);
+}
+
+void UOutboundDispatchSubsystem::DecrementOrderWorkCount(const FGuid& OrderID)
+{
+	if (!OrderID.IsValid())
+	{
+		return;
+	}
+
+	int32* Count = OutstandingWorkCountByOrderID.Find(OrderID);
+	if (!Count)
+	{
+		return;
+	}
+
+	if (--(*Count) > 0)
+	{
+		return;
+	}
+
+	OutstandingWorkCountByOrderID.Remove(OrderID);
+
+	if (UDeliveryOrderSubsystem* Delivery = GetWorld() ? GetWorld()->GetSubsystem<UDeliveryOrderSubsystem>() : nullptr)
+	{
+		Delivery->MarkOrderCompleted(OrderID);
+	}
 }

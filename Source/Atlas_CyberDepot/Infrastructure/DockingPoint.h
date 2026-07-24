@@ -9,8 +9,8 @@
 class AFactoryAgentBase;
 
 // Docs/06_Infrastructure.md §6 — 4단계 대상.
-// 문서의 FGridIndex는 어디에도 정의돼 있지 않고, 물류센터는 층 구분이 없어(선반만 층 개념 존재)
-// 09_Visualization.md에서 이미 쓰는 언리얼 내장 FIntPoint(X,Y)로 대체한다.
+// 예약 로직(TryReserve/Release, GridIndex)은 웨이포인트 기반 동적 탐색으로 대체돼 삭제됨(2026-07-24,
+// Docs/14_OpenIssues.md 참고). bOccupied/OccupyingAgent는 Replicated라 RPC 정리와 함께 v1.0.0 직전 정리.
 UCLASS()
 class ADockingPoint : public AActor
 {
@@ -19,17 +19,11 @@ class ADockingPoint : public AActor
 public:
 	ADockingPoint();
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
-	FIntPoint GridIndex = FIntPoint::ZeroValue;
-
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	bool bOccupied = false;
 
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	TWeakObjectPtr<AFactoryAgentBase> OccupyingAgent;
-
-	bool TryReserve(AFactoryAgentBase* Agent);
-	void Release();
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 };

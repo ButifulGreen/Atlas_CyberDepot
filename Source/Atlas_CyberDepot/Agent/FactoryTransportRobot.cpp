@@ -8,7 +8,6 @@
 #include "Infrastructure/StorageShelf.h"
 #include "Infrastructure/HorizontalTray.h"
 #include "Infrastructure/IdleWaitingZone.h"
-#include "Navigation/FactoryNavWaypoint.h"
 #include "Assignment/OutboundDispatchSubsystem.h"
 #include "Assignment/SmartFactoryManager.h"
 #include "Repair/RepairProgressComponent.h"
@@ -96,11 +95,6 @@ void AFactoryTransportRobot::ResumeAfterRepair()
 			Dispatch->TryDispatchIdleAgents();
 		}
 	}
-}
-
-bool AFactoryTransportRobot::IsEligibleForQuickCheck() const
-{
-	return CurrentState == EAgentState::Idle && bIsParkedInIdleZone && IsMaintenanceDue();
 }
 
 float AFactoryTransportRobot::ComputeCurrentBreakdownChance() const

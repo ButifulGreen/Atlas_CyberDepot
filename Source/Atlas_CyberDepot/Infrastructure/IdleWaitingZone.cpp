@@ -96,19 +96,6 @@ void AIdleWaitingZone::ReleaseSlot(AFactoryAgentBase* Agent)
 	OnBatchTargetLeft(Agent);
 }
 
-bool AIdleWaitingZone::IsAgentParked(const AFactoryAgentBase* Agent) const
-{
-	for (const auto& Pair : SlotOccupancy)
-	{
-		if (Pair.Value.Get() == Agent)
-		{
-			return true;
-		}
-	}
-
-	return false;
-}
-
 AFactoryAgentBase* AIdleWaitingZone::FindRestedOccupant() const
 {
 	for (const auto& Pair : SlotOccupancy)
@@ -202,6 +189,10 @@ void AIdleWaitingZone::BeginBatchMaintenance(AFactoryNPCHuman* NPC)
 
 	MaintenanceState = EZoneMaintenanceState::Active;
 	BatchMaintenanceNPC = NPC;
+	if (NPC)
+	{
+		NPC->CurrentBatchMaintenanceZone = this;
+	}
 
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[RestDecay] %s: 배치 정비 시작 — NPC=%s, 대상 %d대"),
 		*GetName(), NPC ? *NPC->GetName() : TEXT("?"), BatchMaintenanceTargetSet.Num());
@@ -275,6 +266,7 @@ void AIdleWaitingZone::EndBatchMaintenance()
 
 	if (AFactoryNPCHuman* NPC = BatchMaintenanceNPC.Get())
 	{
+		NPC->CurrentBatchMaintenanceZone = nullptr;
 		NPC->ReturnToOfficeRoom();
 	}
 

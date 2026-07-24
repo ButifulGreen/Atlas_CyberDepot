@@ -54,8 +54,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Debug")
 	bool DebugForcePlaceOrder(EItemType ItemType, int32 Quantity);
 
+	// AFactoryAtlasRobot::TransferItem이 선반에 물품을 확정 적재(ConfirmInbound)한 직후 호출 — 재고 라인 잠금
+	// (bIsLineLocked)의 유일한 증가 지점.
 	void OnInboundArrived(EItemType ItemType, int32 Quantity);
+	// AFactoryAtlasRobot::TransferItem이 선반에서 물품을 확정 인출(ConfirmOutboundRemoved, 외부업체 출고)한
+	// 직후 호출 — OnInboundArrived와 대칭되는 유일한 감소 지점. 이게 없으면 CurrentStock이 한쪽으로만
+	// 누적돼(One-way ratchet) 출고로 실제 재고가 줄어도 잠금이 영구히 풀리지 않는다.
+	void OnOutboundRemoved(EItemType ItemType, int32 Quantity);
 	bool IsLineLocked(EItemType ItemType) const;
+
+	// 인바운드 주문 UI의 수량 증가 버튼이 더 눌러도 되는지 판단할 때 사용 — 남은 여유 수량(MaxCapacity-
+	// CurrentStock, 0 미만 없음). UI 쪽 "이미 다이얼로 선택해둔 수량"까지 반영한 최종 허용치 계산은 위젯
+	// (BP) 몫이다 — 이 함수는 현재 재고 기준 상한만 알려준다.
+	UFUNCTION(BlueprintCallable)
+	int32 GetRemainingOrderableQuantity(EItemType ItemType) const;
 
 	// UI가 재주문 가능 시점을 표시할 때 사용(초 단위, 이미 가능하면 0). 쿨다운 기준값은
 	// AMSmartFactoryManager::ReorderCooldownSeconds(에디터에서 조정 가능한 자리로 이전, 아래 참고).

@@ -75,8 +75,10 @@
   - `void ReturnItem(ALogisticsItem* Item)` (다시 숨기고 콜리전 끄고 대기 위치로 복귀)
 
 ### `ADockingPoint` (AActor)
-- 멤버: `FGridIndex GridIndex`, `bool bOccupied`, `TWeakObjectPtr<AFactoryAgentBase> OccupyingAgent`
-- 함수: `bool TryReserve(AFactoryAgentBase* Agent)`, `void Release()`
+> (2026-07-24, 죽은 코드 정리) `GridIndex`(격자 주소)와 함수 `TryReserve`/`Release`는 삭제됨 — 예약 로직 자체가
+> 웨이포인트 기반 동적 탐색으로 대체돼 잔재만 남아있었다(`Docs/14_OpenIssues.md` 참고). `bOccupied`/
+> `OccupyingAgent`는 Replicated라 RPC 정리와 함께 v1.0.0 직전 정리 예정.
+- 멤버: `bool bOccupied`, `TWeakObjectPtr<AFactoryAgentBase> OccupyingAgent`
 
 ### `EZoneMaintenanceState` (enum)
 - `Idle` (조건 모니터링 중), `Active` (NPC 출동·배치 정비 진행 중)

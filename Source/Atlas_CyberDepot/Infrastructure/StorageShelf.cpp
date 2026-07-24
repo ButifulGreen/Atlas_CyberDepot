@@ -203,24 +203,6 @@ ALogisticsItem* AStorageShelf::GetItemAt(int32 FloorIndex, int32 SlotIndex) cons
 	return Slots.IsValidIndex(ArrayIndex) ? Slots[ArrayIndex].OccupyingItem.Get() : nullptr;
 }
 
-bool AStorageShelf::IsFull() const
-{
-	return GetOccupiedCount() >= Slots.Num();
-}
-
-int32 AStorageShelf::GetOccupiedCount() const
-{
-	int32 Count = 0;
-	for (const FShelfSlot& Slot : Slots)
-	{
-		if (Slot.OccupyingItem.IsValid())
-		{
-			++Count;
-		}
-	}
-	return Count;
-}
-
 void AStorageShelf::TransferZoneOccupancy(EWorkZoneType ZoneType, AFactoryAgentBase* From, AFactoryAgentBase* To)
 {
 	TArray<TWeakObjectPtr<AFactoryAgentBase>>* TargetOccupants = nullptr;

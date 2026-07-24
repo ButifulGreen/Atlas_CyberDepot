@@ -127,9 +127,6 @@ public:
 	// 예약 시점에 받았던 아이템 포인터를 나중에 다시 조회할 수 있어야 해서 추가.
 	ALogisticsItem* GetItemAt(int32 FloorIndex, int32 SlotIndex) const;
 
-	bool IsFull() const;
-	int32 GetOccupiedCount() const;
-
 	void TransferZoneOccupancy(EWorkZoneType ZoneType, AFactoryAgentBase* From, AFactoryAgentBase* To);
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

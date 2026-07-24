@@ -37,11 +37,6 @@ int32 AMSmartFactoryManager::AllocateNextAgentDisplayNumber(EActorType ActorType
 	return Counter;
 }
 
-void AMSmartFactoryManager::AdjustReputation(float Delta, FName Reason)
-{
-	ReputationScore += Delta;
-}
-
 bool AMSmartFactoryManager::TryAdjustFunds(float Delta, FName Reason)
 {
 	if (SharedFunds + Delta < 0.f)
@@ -319,7 +314,6 @@ void AMSmartFactoryManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME(AMSmartFactoryManager, ReputationScore);
 	DOREPLIFETIME(AMSmartFactoryManager, ItemTypeToMeshSlot);
 	DOREPLIFETIME(AMSmartFactoryManager, SharedFunds);
 	DOREPLIFETIME(AMSmartFactoryManager, VendorOrderDisplays);

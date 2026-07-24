@@ -98,6 +98,9 @@ public:
 	// 8단계 — Accepted 상태이면서 아직 로봇 배정 전인 주문만 취소 가능
 	bool TryCancelOrder(const FGuid& OrderID);
 	void OnOrderExpired(const FGuid& OrderID);
+	// 버그 수정(사용자 지시, 2026-07-24) — UOutboundDispatchSubsystem이 이 주문에서 파생된 작업을 전부
+	// 끝내면 호출. Accepted 상태일 때만 Completed로 전환한다(Cancelled/Expired 등이면 무시).
+	void MarkOrderCompleted(const FGuid& OrderID);
 
 protected:
 	// Docs 이탈, 승인됨 — 업체마다 독립적인 랜덤 타이머를 최초 예약. 다른 액터의 BeginPlay 결과물에
