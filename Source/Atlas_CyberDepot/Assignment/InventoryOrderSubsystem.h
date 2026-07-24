@@ -39,10 +39,7 @@ public:
 
 	FOnLineLockChanged OnLineLockChanged;
 
-	UFUNCTION(BlueprintCallable)
-	bool TryPlaceOrder(EItemType ItemType, int32 Quantity);
-
-	// 금액 산정 시스템 신규 — 플레이어 주문 UI 전용. A/B/C 수량을 한 번에 제출해 쿨다운/자금 체크를 합산 1회만
+	// 플레이어 주문 UI 전용. A/B/C 수량을 한 번에 제출해 쿨다운/자금 체크를 합산 1회만
 	// 수행한다(EOrderRequestType::InboundBatch, Docs/03_InventoryOrder.md 참고). 수량이 0 이하이거나 해당
 	// 재고 라인이 잠겨있는 품목은 조용히 건너뛴다 — 나머지 품목은 정상 처리된다.
 	UFUNCTION(BlueprintCallable)
@@ -87,7 +84,7 @@ protected:
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
 
 private:
-	// TryPlaceOrder/DebugForcePlaceOrder/TryDrainInboundBacklog 공용 — 입고 트레이가 비어있으면 물품을
+	// DebugForcePlaceOrder/TryDrainInboundBacklog 공용 — 입고 트레이가 비어있으면 물품을
 	// 실제로 올리고 선반행 작업을 생성한다. 점유 중이면 아무것도 안 하고 false(호출부가 대기열에 남긴다).
 	bool TryPlaceItemOnInboundTray(UWorld* World, EItemType ItemType);
 	// PendingInboundQuantities에 이 품목의 대기 수량이 있으면 인출을 1회 시도(성공 시 카운트 차감).
