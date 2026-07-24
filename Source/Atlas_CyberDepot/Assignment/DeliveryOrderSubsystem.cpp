@@ -72,6 +72,16 @@ void UDeliveryOrderSubsystem::GenerateRandomVendorOrder(int32 VendorIndex)
 		return O.VendorName == VendorName;
 	});
 
+	// 버그 수정(사용자 지시, 2026-07-24) — Accepted(로봇이 이미 배송 중)인 주문은 완료(MarkOrderCompleted)
+	// 되기 전까지 이 타이머가 절대 덮어쓰면 안 된다. 원래는 Status 무관하게 무조건 교체했었다.
+	if (Existing && Existing->Status == EOrderStatus::Accepted)
+	{
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 신규 주문 생성 보류 — 이전 주문(%s)이 아직 배송 중(Accepted)"),
+			*VendorName.ToString(), *Existing->OrderID.ToString());
+		ScheduleNextVendorOrder(VendorIndex);
+		return;
+	}
+
 	if (Existing)
 	{
 		*Existing = NewOrder;
@@ -204,5 +214,24 @@ bool UDeliveryOrderSubsystem::TryCancelOrder(const FGuid& OrderID)
 void UDeliveryOrderSubsystem::OnOrderExpired(const FGuid& OrderID)
 {
 	OnDeliveryResult.Broadcast(OrderID, false);
+	BroadcastVendorOrderDisplays();
+}
+
+void UDeliveryOrderSubsystem::MarkOrderCompleted(const FGuid& OrderID)
+{
+	FDeliveryOrder* Order = ActiveOrders.FindByPredicate([&OrderID](const FDeliveryOrder& O)
+	{
+		return O.OrderID == OrderID;
+	});
+
+	if (!Order || Order->Status != EOrderStatus::Accepted)
+	{
+		return;
+	}
+
+	Order->Status = EOrderStatus::Completed;
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 주문(%s) 배송 완료"), *Order->VendorName.ToString(), *OrderID.ToString());
+
+	OnDeliveryResult.Broadcast(OrderID, true);
 	BroadcastVendorOrderDisplays();
 }

@@ -35,6 +35,11 @@ public:
 	bool TryAssignIdleTransportRobot(AFactoryTransportRobot* Robot, FTransportTask& OutTask);
 	void HandoffStationAssignment(const FGuid& AssignmentID, AFactoryAtlasRobot* From, AFactoryAtlasRobot* To);
 	void OnStationAssignmentCompleted(const FGuid& AssignmentID);
+	// 버그 수정(사용자 지시, 2026-07-24) — 외부업체 주문(FDeliveryOrder)에서 파생된 작업이 몇 개나
+	// 남았는지 세어, 전부 끝나면 UDeliveryOrderSubsystem::MarkOrderCompleted로 알린다. 이게 없으면
+	// 업체 타이머(GenerateRandomVendorOrder)가 "이미 로봇이 배송 중인 Accepted 주문"인지 구분할 방법이
+	// 없어, 배송 완료 전에 새 랜덤 주문으로 조용히 덮어써질 수 있었다.
+	void DecrementOrderWorkCount(const FGuid& OrderID);
 
 	// 버그 수정(사용자 지시, 근본 원인인 회피 국소최소 문제와 별개로 우선 반영) — OnMoveFailedPermanently는
 	// 재큐잉하지 않는 게 원래 의도였지만, 회피가 막힌 지점에서 배정이 조용히 죽어 사이클 전체가 멈추는
@@ -82,4 +87,9 @@ private:
 	// 배정 자체를 병합하는 대신, 배정 시점에 물리적 존이 이미 점유돼 있으면 그 배정을 건너뛰어
 	// (여전히 미배정 상태로 큐에 남겨) 다른 로봇이 나중에 자연스럽게 집어가게 한다.
 	bool IsZoneOccupied(EWorkZoneType ZoneType, AActor* TargetZoneOwner) const;
+
+	// DecomposeOrder가 생성 시점에 채우고, OnStationAssignmentCompleted/OnTransportTaskCompleted가
+	// 실제 완료마다 하나씩 줄인다(재큐잉은 새로 세지 않음 — 같은 작업의 재시도일 뿐이므로). 인바운드
+	// 작업(EnqueueInboundWork)은 SourceOrderID가 항상 Invalid라 이 맵에 아예 들어오지 않는다.
+	TMap<FGuid, int32> OutstandingWorkCountByOrderID;
 };
