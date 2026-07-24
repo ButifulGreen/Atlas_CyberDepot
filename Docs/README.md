@@ -17,9 +17,6 @@
 | `08_Navigation.md` | NavArea, QueryFilter, 웨이포인트 그래프 (§8) | 3단계 — Navigation |
 | `09_Visualization.md` | 미니맵/관제실 UI 레이어 (§9) | 9단계 — 시각화 |
 | `10_Benchmark_Replay.md` | 벤치마크 하네스, 리플레이 (§10) | 10단계 — 마지막 |
-| `11_MQTT.md` | 언리얼 측 MQTT 클라이언트 (§11) | 9단계 — 외부 통신 |
-| `12_RaspberryPi.md` | 라즈베리파이 파이썬 로깅 (§12) | 9단계 — 외부 통신 |
-| `13_CSVSchema.md` | CSV 스키마 (§13) | 9단계 — 외부 통신과 함께 |
 | `14_OpenIssues.md` | 의도적 미해결/미채택 사항 (§14) | 항상 참고 |
 
 권장 구현 순서(의존성 기준)는 `CLAUDE.md`에 요약되어 있습니다.
