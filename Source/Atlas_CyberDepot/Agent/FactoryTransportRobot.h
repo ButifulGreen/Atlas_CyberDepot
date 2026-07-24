@@ -87,7 +87,6 @@ public:
 	// 물리적으로 같은 칸에서 만나야 핸드오프가 성립한다). 이미 그 칸으로 이동/도착해 있었다면 새 칸으로
 	// 다시 이동시킨다.
 	void RetargetCurrentTaskSlot(int32 NewFloorIndex, int32 NewSlotIndex);
-	bool IsEligibleForQuickCheck() const;
 	void AcceptTransportTask(const FTransportTask& Task);
 	void EvaluateRotationOrContinue();
 	void OnTaskCompleted();

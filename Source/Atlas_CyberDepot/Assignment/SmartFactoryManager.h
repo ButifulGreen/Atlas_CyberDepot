@@ -23,9 +23,6 @@ class AMSmartFactoryManager : public AGameStateBase
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(Replicated, BlueprintReadOnly)
-	float ReputationScore = 0.f;
-
 	// Docs 이탈, 승인됨 — 플레이어 물품 주문/외부업체 주문 수락 양쪽이 공유하는 공용 자금.
 	// 시작값은 클래스 디폴트에서 조정(Balance).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Replicated, Category = "Balance|Economy")
@@ -89,7 +86,6 @@ public:
 	// 확실히 하나뿐인 자리에 둬야 같은 프로세스에서 도는 여러 PIE 인스턴스끼리 카운터가 새지 않는다.
 	int32 AllocateNextAgentDisplayNumber(EActorType ActorType);
 
-	void AdjustReputation(float Delta, FName Reason);
 	void RequestMaintenance(AFactoryAgentBase* Agent, ERepairType RepairType);
 	void OnAgentBecameIdle(AFactoryAgentBase* Agent);
 	void OnRepairCompleted(AFactoryAgentBase* Agent);

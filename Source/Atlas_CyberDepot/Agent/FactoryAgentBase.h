@@ -61,9 +61,6 @@ public:
 	EAgentState CurrentState = EAgentState::Idle;
 
 	UPROPERTY(BlueprintReadOnly)
-	FVector TargetLocation = FVector::ZeroVector;
-
-	UPROPERTY(BlueprintReadOnly)
 	float BlockedTimer = 0.f;
 
 	// Docs/10_Benchmark_Replay.md — 리플레이용 FStateSnapshot 발행 주기(이동 중일 때만 적용, 정지 상태는

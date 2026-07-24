@@ -108,8 +108,7 @@ AI 학습용 데이터 전용 — `FStateSnapshot`과 소비자·보존 정책�
   변화 즉시)와 `AIController->RequestMoveWithFilter`를 호출하는 6개 지점(`TryRequestWaypointRoute`,
   `TryHandleWaypointRouteArrival`, `RetryNextHopReservation`, `RecheckWaitboundClearance`) 각각에서 호출한다.
 
-### `FAnomalyCodeDefinition` (FTableRowBase, DataTable 행)
-- `FName Code`
-- `FText DisplayName`
-- `FText ManualDescription`
-- `EEventSeverity DefaultSeverity`
+> (2026-07-24, 죽은 코드 정리) `FAnomalyCodeDefinition`(FTableRowBase, Code/DisplayName/ManualDescription/
+> DefaultSeverity)은 삭제됨 — 소비 코드(FindRow 등)도, 연결된 DataTable 에셋도 전무했고, 의도했을 법한
+> 이상징후 매뉴얼/알림 UI 자체가 `Docs/14_OpenIssues.md`에 "구현 계획 없음, 불확실"로 명시돼 있어 예정된
+> 작업으로도 볼 수 없었다.
