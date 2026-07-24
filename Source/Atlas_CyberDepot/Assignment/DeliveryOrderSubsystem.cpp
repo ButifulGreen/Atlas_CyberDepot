@@ -108,6 +108,43 @@ void UDeliveryOrderSubsystem::BroadcastVendorOrderDisplays()
 	}
 }
 
+int32 UDeliveryOrderSubsystem::FindVendorIndex(FName VendorName) const
+{
+	const UWorld* World = GetWorld();
+	const AMSmartFactoryManager* Manager = World ? World->GetGameState<AMSmartFactoryManager>() : nullptr;
+	return Manager ? Manager->VendorNames.IndexOfByKey(VendorName) : INDEX_NONE;
+}
+
+void UDeliveryOrderSubsystem::StopVendorTimer(FName VendorName)
+{
+	UWorld* World = GetWorld();
+	const int32 VendorIndex = FindVendorIndex(VendorName);
+	if (World && VendorTimers.IsValidIndex(VendorIndex))
+	{
+		World->GetTimerManager().ClearTimer(VendorTimers[VendorIndex]);
+	}
+}
+
+void UDeliveryOrderSubsystem::RestartVendorTimer(FName VendorName)
+{
+	const int32 VendorIndex = FindVendorIndex(VendorName);
+	if (VendorTimers.IsValidIndex(VendorIndex))
+	{
+		ScheduleNextVendorOrder(VendorIndex);
+	}
+}
+
+void UDeliveryOrderSubsystem::DispatchOrder(FDeliveryOrder& Order)
+{
+	UWorld* World = GetWorld();
+	if (UOutboundDispatchSubsystem* Dispatch = World ? World->GetSubsystem<UOutboundDispatchSubsystem>() : nullptr)
+	{
+		Dispatch->DecomposeOrder(Order);
+	}
+
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 주문(%s) 배차 시작"), *Order.VendorName.ToString(), *Order.OrderID.ToString());
+}
+
 void UDeliveryOrderSubsystem::RefreshOrderList()
 {
 	const FDateTime Now = FDateTime::UtcNow();
@@ -163,26 +200,11 @@ bool UDeliveryOrderSubsystem::TryAcceptOrder(const FGuid& OrderID)
 
 	Order->Status = EOrderStatus::Accepted;
 
-	UWorld* World = GetWorld();
-	if (UOutboundDispatchSubsystem* Dispatch = World ? World->GetSubsystem<UOutboundDispatchSubsystem>() : nullptr)
-	{
-		Dispatch->DecomposeOrder(*Order);
-	}
-
-	// Docs 이탈, 승인됨 — 외부업체 출고 주문 수락 시 품목별 판매가 합산 수익을 공용 자금에 반영.
-	AMSmartFactoryManager* Manager = World ? World->GetGameState<AMSmartFactoryManager>() : nullptr;
-	int32 Total = 0;
-	if (Manager)
-	{
-		for (const TPair<EItemType, int32>& Pair : Order->RequestedQuantities)
-		{
-			Total += Manager->GetSellPrice(Pair.Key) * Pair.Value;
-		}
-		Manager->TryAdjustFunds(static_cast<float>(Total), TEXT("OutboundOrderAccepted"));
-	}
-
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 주문(%s) 수락 — 수익 +%d, 로봇 배차 시작"),
-		*Order->VendorName.ToString(), *OrderID.ToString(), Total);
+	// 버그 수정(사용자 지시, 2026-07-24) — 이 업체는 이 주문이 완료/취소될 때까지 새 랜덤 주문을 만들면 안 된다.
+	// 재설계(사용자 지시) — 예약 큐는 폐기: 수락하면 항상 즉시 배차한다. 업체별로 최대 1건만 Accepted일
+	// 수 있으니(자기 타이머가 멈춰있어 새 주문 자체가 안 생김) 여러 업체 주문은 그냥 병렬로 동시에 진행된다.
+	StopVendorTimer(Order->VendorName);
+	DispatchOrder(*Order);
 
 	BroadcastVendorOrderDisplays();
 	return true;
@@ -207,6 +229,10 @@ bool UDeliveryOrderSubsystem::TryCancelOrder(const FGuid& OrderID)
 	}
 
 	Order->Status = EOrderStatus::Cancelled;
+
+	// 버그 수정(사용자 지시, 2026-07-24) — 취소된 주문의 업체도 다시 새 주문을 받을 수 있어야 한다(완료 때와 동일한 이유).
+	RestartVendorTimer(Order->VendorName);
+
 	BroadcastVendorOrderDisplays();
 	return true;
 }
@@ -229,9 +255,19 @@ void UDeliveryOrderSubsystem::MarkOrderCompleted(const FGuid& OrderID)
 		return;
 	}
 
+	const FName VendorName = Order->VendorName;
 	Order->Status = EOrderStatus::Completed;
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 주문(%s) 배송 완료"), *Order->VendorName.ToString(), *OrderID.ToString());
-
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 주문(%s) 배송 완료"), *VendorName.ToString(), *OrderID.ToString());
 	OnDeliveryResult.Broadcast(OrderID, true);
+
+	// 버그 수정(사용자 지시, 2026-07-24) — 완료된 주문은 목록에서 바로 삭제하고(더 이상 Completed 상태로
+	// 남아있지 않음), 그 업체 타이머를 다시 가동한다.
+	ActiveOrders.RemoveAll([&OrderID](const FDeliveryOrder& O)
+	{
+		return O.OrderID == OrderID;
+	});
+
+	RestartVendorTimer(VendorName);
+
 	BroadcastVendorOrderDisplays();
 }
