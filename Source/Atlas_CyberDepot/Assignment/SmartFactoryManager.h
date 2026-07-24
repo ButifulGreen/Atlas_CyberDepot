@@ -11,8 +11,6 @@
 
 class AFactoryAgentBase;
 class AFactoryNPCHuman;
-class UDataTable;
-struct FItemTypeDefinition;
 
 DECLARE_MULTICAST_DELEGATE(FOnVendorOrdersUpdated);
 
@@ -23,11 +21,6 @@ class AMSmartFactoryManager : public AGameStateBase
 	GENERATED_BODY()
 
 public:
-	// Docs 이탈, 승인됨 — 플레이어 물품 주문/외부업체 주문 수락 양쪽이 공유하는 공용 자금.
-	// 시작값은 클래스 디폴트에서 조정(Balance).
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Replicated, Category = "Balance|Economy")
-	float SharedFunds = 1000.f;
-
 	// Docs 이탈, 승인됨 — UDeliveryOrderSubsystem::ActiveOrders의 리플리케이트 표시 전용 사본.
 	// UpdateVendorOrderDisplays가 채우고, 클라이언트에서는 OnRep_VendorOrderDisplays로 UI 갱신을 트리거한다.
 	UPROPERTY(ReplicatedUsing = OnRep_VendorOrderDisplays, BlueprintReadOnly)
@@ -35,14 +28,6 @@ public:
 
 	// UVendorOrderListWidget이 구독 — 서버/클라이언트 양쪽에서 VendorOrderDisplays가 바뀔 때마다 발생.
 	FOnVendorOrdersUpdated OnVendorOrdersUpdated;
-
-	// Docs 이탈, 승인됨 — 원래 UInventoryOrderSubsystem/UDeliveryOrderSubsystem(둘 다 UWorldSubsystem)에
-	// EditAnywhere로 있었으나, 엔진이 서브시스템 상속 계층의 concrete 클래스마다 별도 인스턴스를 만들어
-	// GetSubsystem<T>()가 항상 네이티브 인스턴스를 반환하는 구조라 BP 서브클래스에서 값을 바꿔도 실제
-	// 게임 로직에 반영되지 않는 문제가 있었다(SubsystemCollection.cpp 확인). AGameStateBase는 BP 서브클래스가
-	// 실제로 그대로 스폰되는 단일 인스턴스라 SharedFunds와 동일한 방식으로 여기로 옮겨 확실히 동작시킨다.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|Economy")
-	TObjectPtr<UDataTable> ItemPriceTable;
 
 	// 전역 단일 재주문 쿨다운("차량 연계" 이전까지의 임시 제약, Docs/14_OpenIssues.md 참고).
 	// 임시로 5초 — 나중에 이펙트/카운트다운 UI를 붙이기 전까지는 짧게 둬서 테스트 편의를 우선한다.
@@ -67,12 +52,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|Economy")
 	int32 MaxQuantityPerItem = 10;
 
-	// ItemPriceTable이 비어있거나 해당 EItemType 행을 못 찾으면 0을 반환한다(주문은 막지 않되 금액만 0으로 처리).
-	int32 GetUnitPrice(EItemType ItemType) const;
-	int32 GetSellPrice(EItemType ItemType) const;
-
-	// 음수 조정 시 잔액이 부족하면(SharedFunds + Delta < 0) 적용하지 않고 false 반환.
-	bool TryAdjustFunds(float Delta, FName Reason);
 	// UDeliveryOrderSubsystem이 ActiveOrders 변경 시마다 호출(주문 생성/수락 등).
 	void UpdateVendorOrderDisplays(const TArray<FDeliveryOrder>& ActiveOrders);
 
@@ -82,8 +61,8 @@ public:
 	TArray<uint8> ItemTypeToMeshSlot;
 
 	// 사용자 지시 — 로그/아웃라이너 이름 통일(AFactoryAgentBase::DisplayName)용 타입별 일련번호 발급.
-	// 정적/전역 카운터 대신 여기 두는 이유는 SharedFunds와 동일(위 주석 참고) — 서버 권위 인스턴스가
-	// 확실히 하나뿐인 자리에 둬야 같은 프로세스에서 도는 여러 PIE 인스턴스끼리 카운터가 새지 않는다.
+	// 정적/전역 카운터 대신 여기 두는 이유 — 서버 권위 인스턴스가 확실히 하나뿐인 자리에 둬야 같은
+	// 프로세스에서 도는 여러 PIE 인스턴스끼리 카운터가 새지 않는다.
 	int32 AllocateNextAgentDisplayNumber(EActorType ActorType);
 
 	void RequestMaintenance(AFactoryAgentBase* Agent, ERepairType RepairType);
@@ -111,8 +90,6 @@ protected:
 	void OnRep_VendorOrderDisplays();
 
 private:
-	const FItemTypeDefinition* FindItemDefinition(EItemType ItemType) const;
-
 	UPROPERTY()
 	TArray<TWeakObjectPtr<AFactoryAgentBase>> PendingMaintenanceQueue;
 
