@@ -72,11 +72,6 @@ void AFactoryAtlasRobot::ResumeAfterRepair()
 	}
 }
 
-bool AFactoryAtlasRobot::IsEligibleForQuickCheck() const
-{
-	return CurrentState == EAgentState::Idle && bIsParkedInIdleZone && IsMaintenanceDue();
-}
-
 float AFactoryAtlasRobot::ComputeCurrentBreakdownChance() const
 {
 	if (OperationCount < MaintenanceThreshold)
@@ -292,6 +287,13 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 
 		AttachHeldItem(Item);
 		SourceShelf->ConfirmOutboundRemoved(FloorIndex, SlotIndex);
+		if (UWorld* World = GetWorld())
+		{
+			if (UInventoryOrderSubsystem* Inventory = World->GetSubsystem<UInventoryOrderSubsystem>())
+			{
+				Inventory->OnOutboundRemoved(Item->ItemType, 1);
+			}
+		}
 
 		// 버그 수정 — PendingSlotReservation을 여기서 즉시 비우지 않는다. 배송로봇에게 건네줄 때까지
 		// 같은 슬롯 좌표가 필요한데(ContinueShelfAssignment의 RobotRendezvous 계산), 한 다리(leg)가
@@ -317,6 +319,13 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 
 		ALogisticsItem* Item = HeldItem;
 		DestShelf->ConfirmInbound(FloorIndex, SlotIndex, Item);
+		if (UWorld* World = GetWorld())
+		{
+			if (UInventoryOrderSubsystem* Inventory = World->GetSubsystem<UInventoryOrderSubsystem>())
+			{
+				Inventory->OnInboundArrived(Item->ItemType, 1);
+			}
+		}
 		DetachHeldItem();
 
 		// 버그 수정 — ConfirmInbound는 데이터 모델(Slots)만 갱신할 뿐 액터 위치는 옮기지 않고,

@@ -300,10 +300,36 @@ void UInventoryOrderSubsystem::OnInboundArrived(EItemType ItemType, int32 Quanti
 	}
 }
 
+void UInventoryOrderSubsystem::OnOutboundRemoved(EItemType ItemType, int32 Quantity)
+{
+	FStockLineState* Line = StockLines.Find(ItemType);
+	if (!Line)
+	{
+		return;
+	}
+
+	Line->CurrentStock = FMath::Max(Line->CurrentStock - Quantity, 0);
+
+	const bool bShouldLock = Line->CurrentStock >= Line->MaxCapacity;
+	if (bShouldLock == Line->bIsLineLocked)
+	{
+		return;
+	}
+
+	Line->bIsLineLocked = bShouldLock;
+	OnLineLockChanged.Broadcast(ItemType, Line->bIsLineLocked);
+}
+
 bool UInventoryOrderSubsystem::IsLineLocked(EItemType ItemType) const
 {
 	const FStockLineState* Line = StockLines.Find(ItemType);
 	return Line && Line->bIsLineLocked;
+}
+
+int32 UInventoryOrderSubsystem::GetRemainingOrderableQuantity(EItemType ItemType) const
+{
+	const FStockLineState* Line = StockLines.Find(ItemType);
+	return Line ? FMath::Max(Line->MaxCapacity - Line->CurrentStock, 0) : 0;
 }
 
 float UInventoryOrderSubsystem::GetRemainingCooldownSeconds() const
