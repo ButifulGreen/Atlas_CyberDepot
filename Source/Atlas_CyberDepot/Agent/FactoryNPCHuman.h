@@ -13,6 +13,7 @@ class UInputMappingContext;
 struct FInputActionValue;
 class AFactoryKioskTerminal;
 class UVendorOrderListWidget;
+class AIdleWaitingZone;
 
 // Docs/04_Agent_AI.md에 값이 명시돼 있지 않아 관련 함수(StartPatrol/ReturnToOfficeRoom/CallToOfficeExit)에서
 // 유추 가능한 최소 상태만 정의
@@ -37,13 +38,14 @@ public:
 	EPatrolState PatrolState = EPatrolState::InOffice;
 
 	UPROPERTY(BlueprintReadOnly)
-	float PatrolStartTime = 0.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Patrol")
-	float MaxPatrolDurationSeconds = 30.f;
-
-	UPROPERTY(BlueprintReadOnly)
 	TObjectPtr<AFactoryAgentBase> AssignedMaintenanceTarget;
+
+	// AIdleWaitingZone::BeginBatchMaintenance가 배치정비 시작 시 채우고 EndBatchMaintenance가 정상 종료 시
+	// 비운다. PossessedBy에서 이 값이 남아있는 채로 새 컨트롤러(빙의 등)를 받으면 배치정비가 도중에
+	// 끊긴 것으로 보고 OnBatchMaintenanceInterrupted()를 알려 그 대기실의 MaintenanceState가 영구 고착되지
+	// 않게 한다.
+	UPROPERTY()
+	TWeakObjectPtr<AIdleWaitingZone> CurrentBatchMaintenanceZone;
 
 	// Docs에 없는 구현값: 순찰 반경, 사무실 복귀 지점 (레벨마다 다르므로 EditAnywhere로 노출)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Patrol")
@@ -65,7 +67,6 @@ public:
 	void StartPatrol();
 	void AssignMaintenance(AFactoryAgentBase* Target, ERepairType RepairType);
 	void ReturnToOfficeRoom();
-	bool TryPossessByPlayer(APlayerController* RequestingController);
 	void CallToOfficeExit();
 
 	// 버그 수정(사용자 지시) — 사무실 도착을 실제로 감지해 대기 타이머를 거는 용도(위 MaxOfficeWaitSeconds 참고).
