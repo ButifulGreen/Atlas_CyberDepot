@@ -6,9 +6,7 @@
 #include "Agent/FactoryNPCHuman.h"
 #include "Infrastructure/IdleWaitingZone.h"
 #include "Repair/RepairProgressComponent.h"
-#include "Infrastructure/LogisticsItem.h"
 #include "Kismet/GameplayStatics.h"
-#include "Engine/DataTable.h"
 #include "Net/UnrealNetwork.h"
 #include "GameFramework/PlayerController.h"
 
@@ -37,19 +35,6 @@ int32 AMSmartFactoryManager::AllocateNextAgentDisplayNumber(EActorType ActorType
 	return Counter;
 }
 
-bool AMSmartFactoryManager::TryAdjustFunds(float Delta, FName Reason)
-{
-	if (SharedFunds + Delta < 0.f)
-	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 자금 조정 실패(%s) — 잔액 %.0f, 요청 %.0f"), *Reason.ToString(), SharedFunds, Delta);
-		return false;
-	}
-
-	SharedFunds += Delta;
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 자금 조정(%s) %+.0f — 잔액 %.0f"), *Reason.ToString(), Delta, SharedFunds);
-	return true;
-}
-
 void AMSmartFactoryManager::UpdateVendorOrderDisplays(const TArray<FDeliveryOrder>& ActiveOrders)
 {
 	VendorOrderDisplays.Reset(ActiveOrders.Num());
@@ -75,38 +60,6 @@ void AMSmartFactoryManager::UpdateVendorOrderDisplays(const TArray<FDeliveryOrde
 void AMSmartFactoryManager::OnRep_VendorOrderDisplays()
 {
 	OnVendorOrdersUpdated.Broadcast();
-}
-
-const FItemTypeDefinition* AMSmartFactoryManager::FindItemDefinition(EItemType ItemType) const
-{
-	if (!ItemPriceTable)
-	{
-		return nullptr;
-	}
-
-	TArray<FItemTypeDefinition*> Rows;
-	ItemPriceTable->GetAllRows<FItemTypeDefinition>(TEXT("AMSmartFactoryManager::FindItemDefinition"), Rows);
-	for (const FItemTypeDefinition* Row : Rows)
-	{
-		if (Row && Row->Type == ItemType)
-		{
-			return Row;
-		}
-	}
-
-	return nullptr;
-}
-
-int32 AMSmartFactoryManager::GetUnitPrice(EItemType ItemType) const
-{
-	const FItemTypeDefinition* Definition = FindItemDefinition(ItemType);
-	return Definition ? Definition->UnitPrice : 0;
-}
-
-int32 AMSmartFactoryManager::GetSellPrice(EItemType ItemType) const
-{
-	const FItemTypeDefinition* Definition = FindItemDefinition(ItemType);
-	return Definition ? Definition->SellPrice : 0;
 }
 
 AFactoryNPCHuman* AMSmartFactoryManager::FindNearestAvailableNPC(const FVector& Location) const
@@ -315,6 +268,5 @@ void AMSmartFactoryManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AMSmartFactoryManager, ItemTypeToMeshSlot);
-	DOREPLIFETIME(AMSmartFactoryManager, SharedFunds);
 	DOREPLIFETIME(AMSmartFactoryManager, VendorOrderDisplays);
 }

@@ -67,6 +67,8 @@ struct FVendorOrderDisplay
 	int32 QtyC = 0;
 
 	// false면(Status != Available) UI가 전부 0으로 그린다 — RequestedQuantities 원본은 안 건드림.
+	// 버그 수정(사용자 지시, 2026-07-24) — 이 값이 곧 "그 업체가 지금 주문 처리 중인지"도 함께 나타낸다.
+	// BP는 false일 때 수락 버튼 텍스트를 "주문처리중"으로 바꾸고 비활성화하면 된다(별도 큐 UI 불필요).
 	UPROPERTY(BlueprintReadOnly)
 	bool bAvailable = false;
 };
@@ -114,6 +116,16 @@ private:
 	void ScheduleNextVendorOrder(int32 VendorIndex);
 	// AMSmartFactoryManager::VendorOrderDisplays(클라이언트에 보이는 표시 전용 사본)를 최신 ActiveOrders로 갱신.
 	void BroadcastVendorOrderDisplays();
+
+	// VendorName -> AMSmartFactoryManager::VendorNames 인덱스 조회(못 찾으면 INDEX_NONE) — VendorTimers
+	// 인덱싱에 필요(신규).
+	int32 FindVendorIndex(FName VendorName) const;
+	// 해당 업체 타이머를 멈춘다 — Accepted인 동안은 새 랜덤 주문을 만들면 안 되므로(신규).
+	void StopVendorTimer(FName VendorName);
+	// 해당 업체 타이머를 다시 예약한다 — 주문 완료/취소로 그 업체가 다시 자유로워졌을 때 호출(신규).
+	void RestartVendorTimer(FName VendorName);
+	// 실제 로봇 배차 시작(UOutboundDispatchSubsystem::DecomposeOrder 호출 + 로그).
+	void DispatchOrder(FDeliveryOrder& Order);
 
 	// FTimerHandle은 GC 추적이 필요 없는 순수 값 타입 — 다른 곳(FactoryAgentBase::DebugOperationCountTimerHandle)과
 	// 동일하게 UPROPERTY 없이 둔다.

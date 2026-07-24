@@ -46,9 +46,11 @@
   - `void BindToManager(AMSmartFactoryManager* Manager)` (`OnVendorOrdersUpdated` 델리게이트 구독 시작 + 즉시 1회 갱신. `NativeTick` 폴링이 아니라 델리게이트 푸시 방식 — `VendorOrderDisplays`는 `ReplicatedUsing`이라 변경 시점에만 갱신하면 충분하다)
   - `void BindToKiosk(AFactoryKioskTerminal* Kiosk)` (`AcceptOrder`/`SubmitInboundOrder`가 호출하는 `Server_SubmitKioskOrder`의 거리 체크(`KioskInteractRadius`)를 통과하려면 로컬 플레이어가 실제로 근접한 키오스크가 필요 — 이 위젯을 배치한 곳 근처의 키오스크를 지정해야 한다)
   - `void AcceptOrder(FGuid OrderID)` (`BlueprintCallable` — 외부업체 주문 수락 버튼이 호출. `EOrderRequestType::OutboundApproval` + `TargetOrderID`로 기존 `Server_SubmitKioskOrder` RPC를 그대로 태운다)
-  - `void SubmitInboundOrder(int32 QuantityA, int32 QuantityB, int32 QuantityC)` (`BlueprintCallable` — 인바운드 주문 패널의 "주문하기" 버튼이 호출. `EOrderRequestType::InboundBatch`로 A/B/C를 한 번에 제출한다. 쿨다운(`ReorderCooldownSeconds`)/자금(`SharedFunds`) 체크는 전부 서버측 `UInventoryOrderSubsystem::TryPlaceBatchOrder`가 합산 1회로 처리하므로 위젯/클라이언트 쪽 사전 검증은 없다 — 실패해도 서버 로그만 남고 조용히 무시된다)
+  - `void SubmitInboundOrder(int32 QuantityA, int32 QuantityB, int32 QuantityC)` (`BlueprintCallable` — 인바운드 주문 패널의 "주문하기" 버튼이 호출. `EOrderRequestType::InboundBatch`로 A/B/C를 한 번에 제출한다. 쿨다운(`ReorderCooldownSeconds`) 체크는 전부 서버측 `UInventoryOrderSubsystem::TryPlaceBatchOrder`가 합산 1회로 처리하므로 위젯/클라이언트 쪽 사전 검증은 없다 — 실패해도 서버 로그만 남고 조용히 무시된다. 자금 체크는 2026-07-24 정산 시스템 삭제로 없어짐)
   - `void BP_OnOrdersUpdated()` (`BlueprintImplementableEvent` — 실제 행 다시 그리기는 BP 서브클래스가 구현, C++ 쪽은 데이터+통지만 제공)
 - 각 업체 한 줄: 이름 + A/B/C 수량(`bAvailable==false`면 0/0/0으로 표시 — `RequestedQuantities` 원본은 안 지움) + 수락 버튼(BP에서 `AcceptOrder(OrderID)` 바인딩).
+
+**업체별 "처리 중" 표시(2026-07-24, 사용자 지시)**: 별도 큐 UI 없이, 각 줄의 수락 버튼 자체가 상태를 겸한다 — `bAvailable==true`면 버튼 텍스트 "수락"(클릭 가능), `bAvailable==false`면 "주문처리중"(비활성화). 그 업체 주문이 완료(`MarkOrderCompleted`)되면 서버가 새 주문을 다시 `Available`로 채워 넣고 `BP_OnOrdersUpdated()`가 재호출되므로 버튼은 자동으로 "수락"으로 돌아온다 — 처음에 구상했던 "예약 수락 큐"(최대 5개 예약, 진행 중 1개 + 대기 리스트 UI)는 불필요한 기능으로 판단돼 폐기됐다(`Docs/03_InventoryOrder.md`/`Docs/14_OpenIssues.md` 참고). 여러 업체는 이 방식으로 그냥 각자 독립적으로 동시에 처리된다.
 
 **인바운드 주문 패널 구조(2026-07-22 확정, `WBP_VendorOrderList`)**: 품목별 수량은 서버에 제출하기 전까지 위젯이 로컬로만 들고 있는 순수 BP 상태다 — C++에 별도로 두지 않는다(게임 로직과 무관한 화면 전용 값이라 기존 "C++=데이터/RPC, BP=표시" 분리 원칙을 그대로 따름).
 - BP 변수 3개(`StagedQtyA`/`B`/`C`, Integer, 기본 0).

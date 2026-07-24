@@ -10,8 +10,7 @@
 - `FText DisplayName`
 - `TSoftObjectPtr<UStaticMesh> PreviewMesh`
 - `TSubclassOf<AStorageShelf> BoundShelfClass`
-- `int32 UnitPrice`(Docs 이탈, 승인됨 — `Docs/03_InventoryOrder.md` 금액 산정 시스템. 플레이어 입고 주문 1개당 비용)
-- `int32 SellPrice`(Docs 이탈, 승인됨 — 구매가와 별도로 책정하는 마진. 외부업체 출고 주문 수락 시 1개당 수익)
+- (2026-07-24) `UnitPrice`/`SellPrice`는 삭제됨 — 정산 시스템 자체가 삭제되며 함께 제거(`Docs/03_InventoryOrder.md`/`Docs/14_OpenIssues.md` 참고)
 
 ### `ALogisticsItem` (AActor)
 - 멤버: `FGuid ItemID`, `EItemType ItemType`, `FDateTime CreatedTimestamp`

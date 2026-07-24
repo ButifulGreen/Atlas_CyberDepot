@@ -55,6 +55,6 @@
 ### `FKioskOrderRequest` (USTRUCT, `FactoryKioskTerminal.h`에 정의)
 - `EItemType ItemType` (Inbound 전용 — 원안의 `FName ItemType`은 기존 `EItemType` enum 컨벤션과 불일치해 교체)
 - `int32 Quantity` (Inbound 전용)
-- `int32 QuantityA` / `QuantityB` / `QuantityC` (금액 산정 시스템 신규 — InboundBatch 전용. 플레이어 주문 UI가 A/B/C를 한 번에 제출할 때 사용, `Docs/03_InventoryOrder.md`의 `TryPlaceBatchOrder` 참고)
+- `int32 QuantityA` / `QuantityB` / `QuantityC` (InboundBatch 전용. 플레이어 주문 UI가 A/B/C를 한 번에 제출할 때 사용, `Docs/03_InventoryOrder.md`의 `TryPlaceBatchOrder` 참고)
 - `FGuid TargetOrderID` (OutboundApproval/Cancel 전용 — 원안에 없던 필드, 어느 `FDeliveryOrder`를 가리키는지 참조하기 위해 추가)
 - `EOrderRequestType RequestType` (`Inbound` / `InboundBatch` / `OutboundApproval` / `Cancel` — `Cancel`은 예약됐지만 아직 로봇 미배정인 주문 취소도 동일 RPC 경로를 태우기 위해 추가, `InboundBatch`는 위 참고)

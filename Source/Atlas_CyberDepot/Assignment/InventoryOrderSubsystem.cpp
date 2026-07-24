@@ -60,16 +60,8 @@ bool UInventoryOrderSubsystem::TryPlaceOrder(EItemType ItemType, int32 Quantity)
 		return false;
 	}
 
-	const int32 Cost = Manager->GetUnitPrice(ItemType) * Quantity;
-	if (!Manager->TryAdjustFunds(-static_cast<float>(Cost), TEXT("InboundOrder")))
-	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 주문 실패 — 자금 부족(필요 %d)"), Cost);
-		return false;
-	}
-
 	LastOrderTimestamp = Now;
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 주문 성공 — %s x%d, 비용 -%d(잔액 %.0f)"),
-		*UEnum::GetValueAsString(ItemType), Quantity, Cost, Manager->SharedFunds);
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 주문 성공 — %s x%d"), *UEnum::GetValueAsString(ItemType), Quantity);
 
 	// 버그 수정(대기열 신설) — 전체 Quantity를 대기열에 실어두고 지금 즉시 1개 인출을 시도한다.
 	// 트레이가 비어있으면 바로 올라가고, 점유 중이면 남아서 OnInboundTrayCleared가 이어받는다.
@@ -101,7 +93,6 @@ bool UInventoryOrderSubsystem::TryPlaceBatchOrder(int32 QuantityA, int32 Quantit
 	}
 
 	const int32 Quantities[3] = { QuantityA, QuantityB, QuantityC };
-	int32 TotalCost = 0;
 	bool bHasAnyQuantity = false;
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
@@ -116,18 +107,11 @@ bool UInventoryOrderSubsystem::TryPlaceBatchOrder(int32 QuantityA, int32 Quantit
 			continue;
 		}
 		bHasAnyQuantity = true;
-		TotalCost += Manager->GetUnitPrice(ItemType) * Quantities[Index];
 	}
 
 	if (!bHasAnyQuantity)
 	{
 		UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 배치 주문 실패 — 유효한 품목/수량이 없음(A:%d B:%d C:%d)"), QuantityA, QuantityB, QuantityC);
-		return false;
-	}
-
-	if (!Manager->TryAdjustFunds(-static_cast<float>(TotalCost), TEXT("InboundBatchOrder")))
-	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 배치 주문 실패 — 자금 부족(필요 %d)"), TotalCost);
 		return false;
 	}
 
@@ -149,8 +133,7 @@ bool UInventoryOrderSubsystem::TryPlaceBatchOrder(int32 QuantityA, int32 Quantit
 		TryDrainInboundBacklog(World, ItemType);
 	}
 
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 배치 주문 성공 — A:%d B:%d C:%d, 총 비용 -%d(잔액 %.0f)"),
-		QuantityA, QuantityB, QuantityC, TotalCost, Manager->SharedFunds);
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 배치 주문 성공 — A:%d B:%d C:%d"), QuantityA, QuantityB, QuantityC);
 	return true;
 }
 
