@@ -13,11 +13,9 @@ class UBoxComponent;
 UENUM(BlueprintType)
 enum class EOrderRequestType : uint8
 {
-	// 단일 품목(실물 키오스크/MQTT 경로 — Docs/11_MQTT.md::OnKioskOrderReceived)
-	Inbound,
-	// 금액 산정 시스템 신규 — 플레이어 주문 UI(UVendorOrderListWidget) 전용. A/B/C 수량을 한 번에 제출해
-	// 쿨다운/자금 체크를 1회만 수행한다(Inbound를 품목별로 3번 호출하면 첫 품목이 쿨다운을 즉시 소모해
-	// 나머지가 전부 실패하는 문제가 있었다 — Docs/03_InventoryOrder.md 참고).
+	// 플레이어 주문 UI(UVendorOrderListWidget) 전용. A/B/C 수량을 한 번에 제출해 쿨다운/자금 체크를
+	// 1회만 수행한다(품목별로 3번 호출하면 첫 품목이 쿨다운을 즉시 소모해 나머지가 전부 실패하는
+	// 문제가 있었다 — Docs/03_InventoryOrder.md 참고).
 	InboundBatch,
 	OutboundApproval,
 	// 8단계 — 예약됐지만 아직 로봇이 배정되지 않은 주문 취소도 같은 RPC 경로를 태우기 위해 추가
@@ -30,14 +28,6 @@ USTRUCT(BlueprintType)
 struct FKioskOrderRequest
 {
 	GENERATED_BODY()
-
-	// Inbound 전용
-	UPROPERTY(BlueprintReadOnly)
-	EItemType ItemType = EItemType::ItemA;
-
-	// Inbound 전용
-	UPROPERTY(BlueprintReadOnly)
-	int32 Quantity = 0;
 
 	// InboundBatch 전용
 	UPROPERTY(BlueprintReadOnly)
@@ -54,7 +44,7 @@ struct FKioskOrderRequest
 	FGuid TargetOrderID;
 
 	UPROPERTY(BlueprintReadOnly)
-	EOrderRequestType RequestType = EOrderRequestType::Inbound;
+	EOrderRequestType RequestType = EOrderRequestType::InboundBatch;
 };
 
 // Docs/02_Multiplayer_RPC.md §2 — 8단계. 레벨에 배치되는 정적 장비. 주문 데이터를 자체 보관하지 않고
@@ -73,6 +63,6 @@ protected:
 	TObjectPtr<UBoxComponent> InteractCollision;
 };
 
-// 8/9단계 공용 — 인게임 RPC(AFactoryPlayerController::Server_SubmitKioskOrder)와 외부 현실 키오스크
-// 경로(AMyMQTTClient::OnKioskOrderReceived) 양쪽에서 동일한 처리 결과를 보장하기 위해 분리했다.
+// 8단계 — AFactoryPlayerController::Server_SubmitKioskOrder가 호출하는 실제 처리부. RPC 함수 본체와
+// 분리해 두어 요청 검증/서브시스템 호출 로직을 독립적으로 테스트·재사용할 수 있게 한다.
 bool ApplyKioskOrderRequest(UWorld* World, const FKioskOrderRequest& Request);

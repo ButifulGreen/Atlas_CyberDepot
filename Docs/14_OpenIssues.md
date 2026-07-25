@@ -22,10 +22,10 @@
 - (9단계 신규) `UCoopRoleHUDWidget`은 8단계에서 `EPlayerRole`이 제거되며 구현하지 않기로 확정했다(`Docs/09_Visualization.md`).
 - ~~(9단계 신규) `AMyMQTTClient`가 실제 브로커에 연결할 언리얼 MQTT 플러그인이 아직 선택/설치되지 않았다~~ → 후속 갱신에서 해소: Eclipse Paho MQTT C(`MQTTAsync`)를 서드파티로 직접 연동(`Docs/11_MQTT.md`).
 - ~~(MQTT 후속 신규) `Source/ThirdParty/PahoMQTT/`에 실제 라이브러리 파일이 아직 배치되지 않아 컴파일이 안 된다~~ → 해소: 사용자가 보유한 파일을 배치, 컴파일 확인됨.
-- (MQTT 후속 신규) 실기 브로커가 없어 `Connect()`/구독/발행 전체가 컴파일만 확인됐고 실제 연동 테스트는 못 했다.
-- (MQTT 후속 신규) `Binaries/`에는 `paho-mqtt3as.dll`/`.pdb`만 있고 OpenSSL 등 이 dll이 런타임에 의존할 수 있는 추가 라이브러리(`libssl`/`libcrypto` 등)는 확인되지 않았다 — 실행 시 로드 실패하면 별도로 구해 배치해야 할 수 있다.
-- (MQTT 후속 신규) `TryPublish`는 브로커가 발행을 사후에 거부(비동기 실패 콜백)해도 자동으로 `PendingPublishQueue`에 재적재하지 않는다 — 미연결 상태의 즉시 실패만 큐잉 대상이다.
-- (9단계 신규) MQTT 토픽 이름(`atlas_cyberdepot/anomaly` 등)과 JSON 필드 대소문자(`FJsonObjectConverter` 기본 변환 규칙)는 실제 브로커 연동 테스트 전까지 잠정치다 — 플러그인 연결 시 재검증 필요.
+- ~~(MQTT 후속 신규) 실기 브로커가 없어 `Connect()`/구독/발행 전체가 컴파일만 확인됐고 실제 연동 테스트는 못 했다.~~ → 폐기(2026-07-25): MQTT 기능 자체가 삭제되며 소멸. 아래 "MQTT/실물 키오스크/패드 정리" 항목 참고.
+- ~~(MQTT 후속 신규) `Binaries/`에는 `paho-mqtt3as.dll`/`.pdb`만 있고 OpenSSL 등 이 dll이 런타임에 의존할 수 있는 추가 라이브러리(`libssl`/`libcrypto` 등)는 확인되지 않았다 — 실행 시 로드 실패하면 별도로 구해 배치해야 할 수 있다.~~ → 폐기(2026-07-25): 동일 사유.
+- ~~(MQTT 후속 신규) `TryPublish`는 브로커가 발행을 사후에 거부(비동기 실패 콜백)해도 자동으로 `PendingPublishQueue`에 재적재하지 않는다 — 미연결 상태의 즉시 실패만 큐잉 대상이다.~~ → 폐기(2026-07-25): 동일 사유.
+- ~~(9단계 신규) MQTT 토픽 이름(`atlas_cyberdepot/anomaly` 등)과 JSON 필드 대소문자(`FJsonObjectConverter` 기본 변환 규칙)는 실제 브로커 연동 테스트 전까지 잠정치다 — 플러그인 연결 시 재검증 필요.~~ → 폐기(2026-07-25): 동일 사유.
 - ~~(9단계 신규) `UAgentStatusIndicatorWidget`을 에이전트 머리 위에 실제로 부착하는 `UWidgetComponent` 배치는 에디터/Content 작업으로 남아있다.~~ → v1.0.0 범위에서 제외(2026-07-22, `Docs/09_Visualization.md`) — 향후 재도입 여부도 미정.
 - ~~(9단계 신규) `UMinimapWidget`/`UAgentStatusIndicatorWidget`의 실제 드로잉은 `BlueprintImplementableEvent`만 정의돼 있고, UMG 디자이너에서 위젯 블루프린트를 만들어 구현해야 한다.~~ → 위와 동일 사유로 v1.0.0 범위 제외.
 - (9단계 신규, 2026-07-22) `UVendorOrderListWidget`(인바운드 주문 패널 통합, 키오스크 상호작용 연결)은 C++ 쪽(데이터/바인딩/`AFactorySpectatorPawn`의 열기·닫기·입력모드 전환)이 전부 완성됐지만, `KioskWidgetClass`에 할당할 실제 WBP(UMG 디자인)가 아직 없다 — 그 전까지는 키오스크를 인터렉트해도 화면에 아무것도 뜨지 않는다.
@@ -54,7 +54,7 @@
 - (2026-07-24, 죽은 코드 1차 정리) 사용하지 않는 함수/변수 삭제 — `AFactoryAtlasRobot`/`AFactoryTransportRobot::IsEligibleForQuickCheck`(호출부 0, 실제 판정은 `IdleWaitingZone`이 우회 조합), `AFactoryNPCHuman::TryPossessByPlayer`(빙의 경로가 `Server_RequestPossessNPC`에 인라인 재구현돼 대체됨), `AIdleWaitingZone::IsAgentParked`, `AStorageShelf::IsFull`/`GetOccupiedCount`, `ADockingPoint::TryReserve`/`Release`(웨이포인트 기반 동적 탐색으로 대체된 잔재 — `bOccupied`/`OccupyingAgent`/`GetLifetimeReplicatedProps`는 Replicated라 RPC 정리와 함께 v1.0.0 직전으로 보류), `FAnomalyCodeDefinition`(소비 코드/DataTable 에셋 전무, `Docs/01_EventBus_DataPipeline.md` 참고) 삭제, 빌드 성공 확인.
   - (2026-07-24 후속) `ReputationScore`/`AdjustReputation`은 "AI 학습 데이터 시뮬레이터" 목적 재정의 이후 평판 지표 자체가 무의미하다는 사용자 판단으로 삭제 확정(`Docs/03_InventoryOrder.md` 참고).
   - (2026-07-24 후속) `UInventoryOrderSubsystem::OnInboundArrived`/`OnLineLockChanged`는 삭제 대상이 아니라 실제로 필요한 기능(재고 포화 시 신규 주문 자동 차단)으로 확정 — `OnInboundArrived` 배선 + 대칭 감소 함수 `OnOutboundRemoved` 신설 + UI용 `GetRemainingOrderableQuantity` 추가로 완성(`Docs/03_InventoryOrder.md` 참고). 인바운드 주문 UI의 수량 증가 버튼을 이 함수로 잠그는 것은 아직 위젯(WBP) 쪽 작업이 남아있다.
-  - (2026-07-24 후속) `MyMQTTClient` 클러스터(`Connect`/`PublishAnomalyEvent`/`PublishSnapshot`/`PublishTaskLifecycleEvent`)는 판단 보류가 아니라 **v1.0.0 이후 대형 업데이트로 확정** — 지금 스코프 밖(삭제 금지, 배선 작업도 지금 진행 안 함).
+  - ~~(2026-07-24 후속) `MyMQTTClient` 클러스터(`Connect`/`PublishAnomalyEvent`/`PublishSnapshot`/`PublishTaskLifecycleEvent`)는 판단 보류가 아니라 **v1.0.0 이후 대형 업데이트로 확정** — 지금 스코프 밖(삭제 금지, 배선 작업도 지금 진행 안 함).~~ → 결정 번복, 폐기(2026-07-25): 아래 "MQTT/실물 키오스크/패드 정리" 항목 참고.
   - **판단 보류(Priority 2) — 삭제 대상이 아니라 "미완성 기능일 가능성"으로 재분류**: 아래는 grep 참조 0건이지만 삭제보다 "연결이 빠진 기능" 쪽에 더 가까워 보여 임의로 지우지 않고 다음 라운드에 사용자 판단이 필요:
     - `UDeliveryOrderSubsystem::RefreshOrderList`/`OnOrderExpired` — 주문 만료(Expired) 처리 자체가 여전히 발동하지 않음(호출부 없음). `OnDeliveryResult`는 2026-07-24 후속으로 `MarkOrderCompleted`(아래 참고)가 성공 브로드캐스트에 쓰기 시작해 더 이상 죽은 델리게이트 아님 — 삭제 후보에서 제외.
     - `AStorageShelf/LogisticsItem`류 일부 필드(`GetAgeSeconds` 등)는 "폐기 처리" 미구현 기능(위 20번 항목)과 연관 가능성이 있어 삭제하지 않고 보류(사용자 확인, 2026-07-24).
@@ -67,6 +67,12 @@
   - (2026-07-24 후속) 아래는 삭제가 아니라 완성/처리 확정:
     - `AIdleWaitingZone::OnBatchMaintenanceInterrupted` — 완성됨. NPC 빙의는 정비 상태를 체크하지 않고 언제든 가로챌 수 있어(`AFactoryNPCHuman::CanBePossessedBy` 주석 참고) 배치 정비 담당 NPC가 빙의되면 `MaintenanceState`가 `Active`로 영구 고착되는 실제 도달 가능한 경로가 있었다. `AFactoryNPCHuman::CurrentBatchMaintenanceZone`(신규) — `BeginBatchMaintenance`/`EndBatchMaintenance`가 채우고 비우며, `PossessedBy`가 이 값이 남아있는 채로 새 컨트롤러를 받으면 `Zone->OnBatchMaintenanceInterrupted()`를 호출하도록 배선(`Docs/04_Agent_AI.md` 참고).
     - `TargetLocation`(AgentBase, 항상 ZeroVector), `MaxPatrolDurationSeconds`+`PatrolStartTime`(NPCHuman, 순찰 타임아웃 미완성), `GridIndex`(DockingPoint, 격자 예약 재설계 잔재) — 전부 삭제 확정(사용자 지시, 2026-07-24), 빌드 성공 확인.
+
+- **(2026-07-25, MQTT/실물 키오스크/패드 정리)** "AI 학습 데이터 시뮬레이터"로 목적 재정의(2026-07-24)된 이후에도 남아있던 실물 연동 레이어 전체를 최종적으로 폐기(사용자 지시) — 강연/전시 시연을 위한 실물 연동(키오스크 단말, 패드 조작 등)이 로봇 행동 데이터 생성이라는 시뮬레이터 본연의 가치와 무관하다는 판단. 위 "존치 확정" 항목을 뒤집는 결정이며, 위 MQTT 후속 미해결 항목들도 기능 자체가 사라지며 함께 해소됨.
+  - 삭제: `AMyMQTTClient`(`Source/Atlas_CyberDepot/ExternalComms/`), `Source/ThirdParty/PahoMQTT/`(서드파티 라이브러리 전체 — Includes/Libraries/Binaries/Build.cs), `Atlas_CyberDepot.Build.cs`의 `PahoMQTT` 의존성, `RaspberryPi/`(파이썬 MQTT 구독·CSV 로깅 스크립트), `Docs/11_MQTT.md`/`12_RaspberryPi.md`/`13_CSVSchema.md`(+ `Docs/README.md` 인덱스에서 세 항목 제거).
+  - 연쇄 삭제(실물 키오스크 전용이라 같이 죽은 코드): `EOrderRequestType::Inbound`, `FKioskOrderRequest::ItemType`/`Quantity`, `UInventoryOrderSubsystem::TryPlaceOrder(EItemType, int32)`. 전부 `ApplyKioskOrderRequest`의 `Inbound` 케이스(현실 키오스크/MQTT 전용 단일 품목 경로) 하나로만 도달 가능했고, 인게임 UI(`UVendorOrderListWidget`)는 처음부터 `InboundBatch`만 써서 다른 호출부가 없었다(그래프 확인 완료). `FKioskOrderRequest::RequestType` 기본값은 `InboundBatch`로 변경.
+  - "패드로 조작하는 시연" 아이디어는 애초에 코드로 만들어진 적이 없다(`Config/DefaultInput.ini`의 Gamepad 매핑은 엔진 Enhanced Input 템플릿 기본값일 뿐 전용 기능 아님) — 삭제할 코드 자체가 없었음.
+  - **존치**: `AFactoryKioskTerminal`(인게임 주문 상호작용 오브젝트), `ApplyKioskOrderRequest`, `EOrderRequestType::InboundBatch`/`OutboundApproval`/`Cancel` — 전부 시뮬레이터 핵심 게임플레이라 그대로 둠. "실물" 대응 경로만 제거된 것이고 인게임 키오스크 주문 자체는 이전과 동일하게 동작한다. `FAnomalyEvent`/`FStateSnapshot`/`FTaskLifecycleEvent`(`Docs/01_EventBus_DataPipeline.md`의 이벤트 버스 핵심 스키마)도 MQTT 발행 함수만 없어졌을 뿐 구조체 자체는 그대로 — Benchmark/Agent/EventBus 등 24개 파일에서 계속 쓰인다.
 
 ## 검토 후 미채택 사항 (근거 포함)
 

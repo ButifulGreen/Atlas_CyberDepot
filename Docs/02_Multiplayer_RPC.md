@@ -41,7 +41,7 @@
 
 > **네트워크 단절 관련 비고**: `Server_SubmitKioskOrder`는 신뢰성 있는 서버 RPC이므로, 클라이언트 접속이 끊긴 시점에는 RPC 자체가 발생하지 않아 주문이 아예 생성되지 않는다(부분 생성 상태로 남지 않음). `Server_LeaveRepair` 없이 플레이어가 강제로 접속 종료된 경우에도 `URepairProgressComponent::ActiveRepairers`는 유효한 참조만 카운트하므로 해당 빙의 인원은 자동으로 집계에서 빠지고 나머지 인원 기준으로 진행 속도만 재계산된다. 별도의 타임아웃 처리는 불필요하다.
 
-> **주문 처리 순서 비고**: 인게임 플레이어든 현실 키오스크(9단계에서 연결)든, `UDeliveryOrderSubsystem::TryAcceptOrder`가 서버 게임스레드에서 검색→상태 전환까지 단일 호출로 원자적으로 처리되므로 먼저 도달한 요청만 성공하고 나머지는 즉시 실패한다. 별도의 타임스탬프 큐잉/락 로직은 두지 않는다. 단, 9단계에서 현실 키오스크(MQTT) 경로를 연결할 때도 반드시 게임 스레드에서 `TryAcceptOrder`를 호출해야 이 보장이 유지된다.
+> **주문 처리 순서 비고**: `UDeliveryOrderSubsystem::TryAcceptOrder`가 서버 게임스레드에서 검색→상태 전환까지 단일 호출로 원자적으로 처리되므로 먼저 도달한 요청만 성공하고 나머지는 즉시 실패한다. 별도의 타임스탬프 큐잉/락 로직은 두지 않는다. (2026-07-25) 실물 키오스크/MQTT 경로는 폐기되어 인게임 RPC 경로만 남았다 — `Docs/14_OpenIssues.md` 참고.
 
 ### `AFactoryGameMode` (AGameMode)
 - `DefaultPawnClass = AFactorySpectatorPawn`

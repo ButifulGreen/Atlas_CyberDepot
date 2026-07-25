@@ -21,13 +21,6 @@ bool ApplyKioskOrderRequest(UWorld* World, const FKioskOrderRequest& Request)
 
 	switch (Request.RequestType)
 	{
-	case EOrderRequestType::Inbound:
-		if (UInventoryOrderSubsystem* Inventory = World->GetSubsystem<UInventoryOrderSubsystem>())
-		{
-			return Inventory->TryPlaceOrder(Request.ItemType, Request.Quantity);
-		}
-		return false;
-
 	case EOrderRequestType::InboundBatch:
 		if (UInventoryOrderSubsystem* Inventory = World->GetSubsystem<UInventoryOrderSubsystem>())
 		{

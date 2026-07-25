@@ -32,44 +32,6 @@ void UInventoryOrderSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	}
 }
 
-bool UInventoryOrderSubsystem::TryPlaceOrder(EItemType ItemType, int32 Quantity)
-{
-	const FStockLineState* Line = StockLines.Find(ItemType);
-	if (!Line || Line->bIsLineLocked || Quantity <= 0)
-	{
-		return false;
-	}
-
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return true;
-	}
-
-	AMSmartFactoryManager* Manager = World->GetGameState<AMSmartFactoryManager>();
-	if (!Manager)
-	{
-		return true;
-	}
-
-	// Docs 이탈, 승인됨 — 전역 재주문 쿨다운("차량 연계" 이전까지의 임시 제약). 품목 무관 단일 타이머.
-	const FDateTime Now = FDateTime::UtcNow();
-	if ((Now - LastOrderTimestamp).GetTotalSeconds() < Manager->ReorderCooldownSeconds)
-	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 주문 실패 — 재주문 쿨다운 %.1f초 남음"), GetRemainingCooldownSeconds());
-		return false;
-	}
-
-	LastOrderTimestamp = Now;
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] 주문 성공 — %s x%d"), *UEnum::GetValueAsString(ItemType), Quantity);
-
-	// 버그 수정(대기열 신설) — 전체 Quantity를 대기열에 실어두고 지금 즉시 1개 인출을 시도한다.
-	// 트레이가 비어있으면 바로 올라가고, 점유 중이면 남아서 OnInboundTrayCleared가 이어받는다.
-	PendingInboundQuantities.FindOrAdd(ItemType) += Quantity;
-	TryDrainInboundBacklog(World, ItemType);
-	return true;
-}
-
 bool UInventoryOrderSubsystem::TryPlaceBatchOrder(int32 QuantityA, int32 QuantityB, int32 QuantityC)
 {
 	UWorld* World = GetWorld();
