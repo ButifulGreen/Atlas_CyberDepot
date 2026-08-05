@@ -15,11 +15,48 @@
 #include "EventBus/FactoryEventBusSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 
 AFactoryAtlasRobot::AFactoryAtlasRobot()
 {
 	AgentType = EActorType::AtlasRobot;
 	RepairComponent = CreateDefaultSubobject<URepairProgressComponent>(TEXT("RepairComponent"));
+}
+
+void AFactoryAtlasRobot::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// 버그 수정(사용자 리포트, 2026-07-26) — BeginPlay 시점의 즉시 바인딩 시도는 AnimInstance가 아직
+	// 없으면 조용히 스킵됐다(아래 참고). OnAnimInitialized에 걸어 AnimInstance가 실제로 만들어질 때마다
+	// (지금 이미 있으면 즉시, 나중에 (재)생성되면 그때) 항상 바인딩되도록 한다.
+	if (USkeletalMeshComponent* MeshComp = GetMesh())
+	{
+		MeshComp->OnAnimInitialized.AddDynamic(this, &AFactoryAtlasRobot::BindMontageNotifyDelegate);
+	}
+	BindMontageNotifyDelegate();
+}
+
+void AFactoryAtlasRobot::BindMontageNotifyDelegate()
+{
+	// 버그 수정(사용자 리포트, 2026-07-26) — 그랩 몽타주의 Notify를 받아 배송로봇 핸드오프 완료 신호로
+	// 잇기 위한 바인딩. 예전엔 BeginPlay에서 한 번만 시도해서, GetAnimInstance()가 그 시점에 아직
+	// nullptr이면(스켈레탈 메시 컴포넌트 초기화가 액터 BeginPlay보다 늦게 끝나는 경우 실기 확인됨)
+	// 바인딩 자체가 영원히 안 걸려 GrabContact Notify가 몽타주 어디에 있든 C++까지 절대 안 닿았다
+	// (몽타주는 정상 재생되는데 부착/해제만 전혀 안 일어나는 증상으로 재현). OnAnimInitialized가 여러 번
+	// 발동해도 같은 델리게이트를 중복 등록하지 않도록 먼저 제거 후 다시 건다.
+	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	// 디버그 편의(사용자 리포트, 2026-07-26) — 바인딩 시도 자체가 유효한 AnimInstance로 실제 이뤄졌는지
+	// 확인용. 이 로그가 "Invalid"로만 계속 찍히면 바인딩 타이밍이 여전히 원인, "Valid"인데도 Notify가
+	// 안 뜨면 다른 원인(이름 불일치 등)으로 좁혀진다.
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] BindMontageNotifyDelegate 시도 — AnimInstance=%s"),
+		*DisplayName, AnimInstance ? TEXT("Valid") : TEXT("Invalid"));
+	if (AnimInstance)
+	{
+		AnimInstance->OnPlayMontageNotifyBegin.RemoveDynamic(this, &AFactoryAtlasRobot::OnMontageNotifyBegin);
+		AnimInstance->OnPlayMontageNotifyBegin.AddDynamic(this, &AFactoryAtlasRobot::OnMontageNotifyBegin);
+	}
 }
 
 bool AFactoryAtlasRobot::IsMaintenanceDue() const
@@ -91,6 +128,10 @@ void AFactoryAtlasRobot::AcceptStationAssignment(const FStationAssignment& Assig
 	// 예약을 반납할 기회 없이 CurrentAssignment/StartCurrentAssignment로 바로 넘어가 그 노드가 영구
 	// 점유 상태로 남았다(FactoryAgentBase::AbandonAnyActiveWaypointRoute 주석 참고).
 	AbandonAnyActiveWaypointRoute();
+
+	// 버그 수정(사용자 리포트, 2026-08-04) — 새 배정은 항상 "아직 아무것도 집지 않은" 상태에서 시작해야
+	// 한다(ResetCurrentLegProgress 주석 참고).
+	ResetCurrentLegProgress();
 
 	CurrentAssignment = Assignment;
 
@@ -230,9 +271,25 @@ void AFactoryAtlasRobot::HandOffCurrentAssignmentAndRest()
 
 	CurrentAssignment = FStationAssignment();
 	PendingSlotReservation = FPendingSlotReservation();
+	ResetCurrentLegProgress();
 
 	SetState(EAgentState::Idle);
 	TryHeadToIdleZone();
+}
+
+void AFactoryAtlasRobot::ResetCurrentLegProgress()
+{
+	bHasGrabbedForCurrentLeg = false;
+	bHasDeliveredForCurrentLeg = false;
+
+	// 사용자 지시(2026-08-05) — 대상 정렬 회전 도중에 leg가 중단되면(재배정/고장/이동 실패) 보류된
+	// 그랩을 폐기한다. 안 그러면 회전만 뒤늦게 끝나며 이미 무효해진 대상으로 몽타주가 재생된다.
+	if (bHasPendingGrabMontage)
+	{
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] leg 중단 — 정렬 대기 중이던 그랩을 폐기"), *DisplayName);
+		PendingGrabMontage = nullptr;
+		bHasPendingGrabMontage = false;
+	}
 }
 
 bool AFactoryAtlasRobot::PopNextReservedSlot()
@@ -254,9 +311,27 @@ bool AFactoryAtlasRobot::PopNextReservedSlot()
 
 bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 {
+	// 버그 수정(사용자 리포트, 2026-07-26) — ContinueShelfAssignment/ContinueTrayAssignment의
+	// "if (!HeldItem) { TransferItem(...); }" 재시도 가드는 예전엔 TransferItem 안에서 HeldItem이
+	// 그 자리에서 즉시 채워지는 것을 전제로 했다. 부착이 GrabContact 시점까지 미뤄지면서(위 시각 요소
+	// 지연 참고), 그 사이 ZoneRetryIntervalSeconds마다 도는 재시도 틱이 HeldItem이 여전히 비어있는 걸
+	// 보고 같은 leg를 매번 다시 호출해, 몽타주가 GrabContact에 도달하기도 전에 계속 재시작되는 회귀가
+	// 실기에서 재현됐다("움찔거리다 이상한 포즈로 굳는" 증상). 이미 보류된 액션이 있으면(아직 GrabContact
+	// 전) 새 시도를 조용하지 않게(로그만 Log 레벨로 낮춰) 거부 — 정상적인 대기 상황이라 Warning은 과함.
+	if (PendingGrabContactAction)
+	{
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] TransferItem 재진입 거부 — 이전 그랩/배치가 아직 GrabContact 대기 중"), *DisplayName);
+		return false;
+	}
+
 	// 버그 수정 — RemainingCount 감소는 "이 유닛이 이 아틀라스의 책임을 떠나는" 순간(Destination 분기의
 	// 성공 시점)에만 여기서 직접 처리한다. 호출부가 결과를 확인 안 하고 별도로 감소시키던 방식은
 	// 실패해도 카운트가 줄어 물건이 손에 남은 채 배정이 거짓으로 완료 처리되는 문제가 있었다.
+
+	// 버그 수정(사용자 지시) — 이번 호출이 배송로봇 핸드오프가 아니면(선반/트레이) 이전 호출에서 남은
+	// 값이 새지 않도록 매번 초기화. 배송로봇 분기에서만 아래에서 다시 세팅한다.
+	PendingHandoffNotifyRobot = nullptr;
+	PendingGrabContactAction = nullptr;
 
 	if (AStorageShelf* SourceShelf = Cast<AStorageShelf>(Source))
 	{
@@ -282,10 +357,19 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 			return false;
 		}
 
-		CurrentIKHandTarget = SourceShelf->GetSlotMarkerTransform(FloorIndex, SlotIndex).GetLocation();
-		bIsReachingForItem = true;
+		// 사용자 지시(2026-07-26) — 시각적 부착은 GrabContact 시점으로 미룬다(PlayGrabMontage보다 먼저
+		// 세팅해야 몽타주 미배정 폴백이 즉시 소비할 수 있음). 장부 처리(ConfirmOutboundRemoved/인벤토리)는
+		// 그대로 즉시 처리.
+		TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
+		PendingGrabContactAction = [this, WeakItem]()
+		{
+			if (ALogisticsItem* ResolvedItem = WeakItem.Get())
+			{
+				AttachHeldItem(ResolvedItem);
+			}
+		};
+		PlayGrabMontage(GetShelfGrabMontage(FloorIndex), SourceShelf->GetSlotMarkerTransform(FloorIndex, SlotIndex).GetLocation());
 
-		AttachHeldItem(Item);
 		SourceShelf->ConfirmOutboundRemoved(FloorIndex, SlotIndex);
 		if (UWorld* World = GetWorld())
 		{
@@ -298,7 +382,6 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 		// 버그 수정 — PendingSlotReservation을 여기서 즉시 비우지 않는다. 배송로봇에게 건네줄 때까지
 		// 같은 슬롯 좌표가 필요한데(ContinueShelfAssignment의 RobotRendezvous 계산), 한 다리(leg)가
 		// 완전히 끝날 때까지는 살려두고 ContinueShelfAssignment가 PopNextReservedSlot으로 갱신한다.
-		GetWorldTimerManager().SetTimer(IKReachTimerHandle, this, &AFactoryAtlasRobot::ClearIKReachFlag, IKReachHoldSeconds, false);
 		return true;
 	}
 
@@ -314,10 +397,26 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 		const int32 FloorIndex = PendingSlotReservation.FloorIndex;
 		const int32 SlotIndex = PendingSlotReservation.SlotIndex;
 
-		CurrentIKHandTarget = DestShelf->GetSlotMarkerTransform(FloorIndex, SlotIndex).GetLocation();
-		bIsReachingForItem = true;
-
 		ALogisticsItem* Item = HeldItem;
+
+		// 사용자 지시(2026-07-26) — 시각적 해제+최종 스냅 위치 지정은 GrabContact 시점으로 미룬다
+		// (PlayGrabMontage보다 먼저 세팅). ConfirmInbound는 데이터 모델(Slots)만 갱신할 뿐 액터 위치는
+		// 옮기지 않으므로 즉시 처리해도 무방 — 장부 처리는 그대로 즉시.
+		const FVector SnapLocation = DestShelf->GetSlotMarkerTransform(FloorIndex, SlotIndex).GetLocation();
+		TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
+		PendingGrabContactAction = [this, WeakItem, SnapLocation]()
+		{
+			DetachHeldItem();
+			// 버그 수정 — DetachHeldItem(KeepWorldTransform)은 아틀라스 손 위치에 그대로 두기만 한다.
+			// AHorizontalTray::OnItemPlacedByAtlas와 동일하게 실제 슬롯 마커 위치로 명시적으로 스냅해야
+			// 물품이 선반에 놓인다.
+			if (ALogisticsItem* ResolvedItem = WeakItem.Get())
+			{
+				ResolvedItem->SetActorLocation(SnapLocation);
+			}
+		};
+		PlayGrabMontage(GetShelfGrabMontage(FloorIndex), SnapLocation);
+
 		DestShelf->ConfirmInbound(FloorIndex, SlotIndex, Item);
 		if (UWorld* World = GetWorld())
 		{
@@ -326,17 +425,14 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 				Inventory->OnInboundArrived(Item->ItemType, 1);
 			}
 		}
-		DetachHeldItem();
 
-		// 버그 수정 — ConfirmInbound는 데이터 모델(Slots)만 갱신할 뿐 액터 위치는 옮기지 않고,
-		// DetachHeldItem(KeepWorldTransform)도 아틀라스 손 위치에 그대로 두기만 한다. AHorizontalTray::
-		// OnItemPlacedByAtlas와 동일하게 실제 슬롯 마커 위치로 명시적으로 스냅해야 물품이 선반에 놓인다.
-		Item->SetActorLocation(CurrentIKHandTarget);
-
-		// 버그 수정 — 이 호출은 항상 한 다리의 마지막 단계(배송로봇에게서 받아 선반에 놓기)라
-		// PendingSlotReservation을 여기서 비워도 안전하다(ContinueShelfAssignment가 다음 슬롯을 팝함).
-		GetWorldTimerManager().SetTimer(IKReachTimerHandle, this, &AFactoryAtlasRobot::ClearIKReachFlag, IKReachHoldSeconds, false);
-		PendingSlotReservation = FPendingSlotReservation();
+		// 버그 수정(사용자 리포트, 2026-08-04) — 예전엔 여기서 PendingSlotReservation을 즉시 비웠다("이
+		// 호출은 항상 leg의 마지막 단계라 안전하다"는 전제). 그런데 부착/해제가 GrabContact로 지연되면서
+		// leg 완료 판정도 다음 틱으로 밀렸고, 그 다음 틱의 ContinueShelfAssignment가 맨 위
+		// `!PendingSlotReservation.bIsValid` 가드에 걸려 return해버려 OnAssignmentExhausted에 영원히
+		// 도달하지 못했다(모든 아틀라스가 적재 후 Working 상태로 굳는 증상 — 실기 확인). 예약은 leg가
+		// 완전히 끝날 때까지 유지하고, PopNextReservedSlot(다음 슬롯으로 덮어쓰기) 또는
+		// OnAssignmentExhausted(초기화)가 정리한다 — Source 분기(선반에서 꺼내기)와 동일한 수명 규칙.
 		--CurrentAssignment.RemainingCount;
 		return true;
 	}
@@ -345,7 +441,18 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 	{
 		if (ALogisticsItem* Item = SourceTray->CurrentItem.Get())
 		{
-			AttachHeldItem(Item);
+			// 사용자 지시(2026-07-26) — 시각적 부착은 GrabContact 시점으로 미룬다. OnItemCleared는
+			// 데이터 모델(CurrentItem)만 갱신하므로 즉시 처리해도 무방.
+			TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
+			PendingGrabContactAction = [this, WeakItem]()
+			{
+				if (ALogisticsItem* ResolvedItem = WeakItem.Get())
+				{
+					AttachHeldItem(ResolvedItem);
+				}
+			};
+			PlayGrabMontage(GrabMontage_Tray, SourceTray->ItemEndMarker ? SourceTray->ItemEndMarker->GetComponentLocation() : SourceTray->GetActorLocation());
+
 			SourceTray->OnItemCleared();
 
 			// 버그 수정(대기열 신설) — Quantity>1 입고 주문의 나머지가 대기열에 있으면, 입고 트레이가
@@ -380,8 +487,24 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 		}
 
 		ALogisticsItem* Item = HeldItem;
-		DetachHeldItem();
-		DestTray->OnItemPlacedByAtlas(Item);
+
+		// 사용자 지시(2026-07-26) — 시각적 해제+트레이 종점 스냅(OnItemPlacedByAtlas)을 GrabContact
+		// 시점으로 미룬다. RemainingCount 감소는 그대로 즉시.
+		TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
+		TWeakObjectPtr<AHorizontalTray> WeakDestTray = DestTray;
+		PendingGrabContactAction = [this, WeakItem, WeakDestTray]()
+		{
+			DetachHeldItem();
+			if (ALogisticsItem* ResolvedItem = WeakItem.Get())
+			{
+				if (AHorizontalTray* ResolvedTray = WeakDestTray.Get())
+				{
+					ResolvedTray->OnItemPlacedByAtlas(ResolvedItem);
+				}
+			}
+		};
+		PlayGrabMontage(GrabMontage_Tray, DestTray->ItemEndMarker ? DestTray->ItemEndMarker->GetComponentLocation() : DestTray->GetActorLocation());
+
 		--CurrentAssignment.RemainingCount;
 		return true;
 	}
@@ -390,7 +513,25 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 	{
 		if (ALogisticsItem* Item = SourceRobot->PayloadItem)
 		{
-			AttachHeldItem(Item);
+			PendingHandoffNotifyRobot = SourceRobot;
+
+			// 사용자 지시(2026-07-26) — 아틀라스 손 부착 + 로봇 페이로드 소켓 해제를 GrabContact
+			// 시점에 같이 실행해, 핸드오프 양쪽이 같은 순간에 아이템이 옮겨가 보이게 한다.
+			TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
+			TWeakObjectPtr<AFactoryTransportRobot> WeakRobot = SourceRobot;
+			PendingGrabContactAction = [this, WeakItem, WeakRobot]()
+			{
+				if (ALogisticsItem* ResolvedItem = WeakItem.Get())
+				{
+					AttachHeldItem(ResolvedItem);
+				}
+				if (AFactoryTransportRobot* ResolvedRobot = WeakRobot.Get())
+				{
+					ResolvedRobot->DetachPayloadVisualOnly();
+				}
+			};
+			PlayGrabMontage(GrabMontage_TransportRobot, SourceRobot->GetItemSocketWorldLocation());
+
 			SourceRobot->OnItemCollectedByAtlas();
 			return true;
 		}
@@ -406,9 +547,24 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 			return false;
 		}
 
+		PendingHandoffNotifyRobot = DestRobot;
+
+		// 사용자 지시(2026-07-26) — 아틀라스 손 해제 + 로봇 페이로드 소켓 부착을 GrabContact 시점에
+		// 같이 실행해, 핸드오프 양쪽이 같은 순간에 아이템이 옮겨가 보이게 한다.
 		ALogisticsItem* Item = HeldItem;
-		DetachHeldItem();
-		DestRobot->OnItemGivenByAtlas(Item);
+		TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
+		TWeakObjectPtr<AFactoryTransportRobot> WeakRobot = DestRobot;
+		PendingGrabContactAction = [this, WeakItem, WeakRobot]()
+		{
+			DetachHeldItem();
+			if (AFactoryTransportRobot* ResolvedRobot = WeakRobot.Get())
+			{
+				ResolvedRobot->AttachPayloadVisualOnly(WeakItem.Get());
+			}
+		};
+		PlayGrabMontage(GrabMontage_TransportRobot, DestRobot->GetItemSocketWorldLocation());
+
+		DestRobot->OnItemGivenByAtlas();
 		--CurrentAssignment.RemainingCount;
 		return true;
 	}
@@ -440,6 +596,14 @@ void AFactoryAtlasRobot::OnArrivedAtDestination()
 	if (CurrentState == EAgentState::Broken)
 	{
 		return;
+	}
+
+	// 사용자 지시(2026-08-05) — 작업 지점에 도착하면 작업 마커를 바라본다. 그랩 몽타주가 정면 기준으로
+	// 제작돼 있어, 몸이 마커를 향하지 않으면 팔이 엉뚱한 방향으로 뻗는 것처럼 보인다.
+	FVector WorkMarkerLocation;
+	if (TryGetWorkMarkerLocation(WorkMarkerLocation))
+	{
+		BeginTurnInPlaceToFaceRotation(ComputeYawToFaceLocation(WorkMarkerLocation));
 	}
 
 	if (Cast<AHorizontalTray>(CurrentAssignment.TargetZoneOwner.Get()))
@@ -514,6 +678,7 @@ void AFactoryAtlasRobot::OnMoveFailedPermanently()
 
 	CurrentAssignment = FStationAssignment();
 	PendingSlotReservation = FPendingSlotReservation();
+	ResetCurrentLegProgress();
 	SetState(EAgentState::Idle);
 
 	// 버그 수정 — 방금 재큐잉한 배정을 이 스윕이 같은(방금 실패한) 아틀라스에게 그 자리에서 다시 쥐어줄
@@ -662,12 +827,17 @@ AFactoryTransportRobot* AFactoryAtlasRobot::FindWaitingTransportRobot(const FGui
 		return nullptr;
 	}
 
-	TArray<AActor*> FoundRobots;
-	UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFactoryTransportRobot::StaticClass(), FoundRobots);
-
-	for (AActor* Actor : FoundRobots)
+	// 성능 수정(v1.0.0 정리) — OnWorkingTick이 1초마다 부르는 경로라 월드 전체 스캔 대신 레지스트리를 쓴다.
+	UOutboundDispatchSubsystem* Dispatch = GetWorld() ? GetWorld()->GetSubsystem<UOutboundDispatchSubsystem>() : nullptr;
+	if (!Dispatch)
 	{
-		AFactoryTransportRobot* Robot = Cast<AFactoryTransportRobot>(Actor);
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] FindWaitingTransportRobot 실패 — UOutboundDispatchSubsystem을 못 찾음"), *DisplayName);
+		return nullptr;
+	}
+
+	for (const TWeakObjectPtr<AFactoryTransportRobot>& RobotPtr : Dispatch->GetTransportRobots())
+	{
+		AFactoryTransportRobot* Robot = RobotPtr.Get();
 		if (!Robot || Robot->CurrentTask.TaskID != TripTaskID)
 		{
 			continue;
@@ -703,11 +873,17 @@ AFactoryTransportRobot* AFactoryAtlasRobot::FindTransportRobotForTrip(const FGui
 		return nullptr;
 	}
 
-	TArray<AActor*> FoundRobots;
-	UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFactoryTransportRobot::StaticClass(), FoundRobots);
-	for (AActor* Actor : FoundRobots)
+	// 성능 수정(v1.0.0 정리) — GetCurrentTripPartner() 경유로 안전 트레이스가 에이전트마다 1초에 두 번
+	// 부르는 최다 호출 경로였다. 월드 전체 스캔 대신 레지스트리를 순회한다.
+	UOutboundDispatchSubsystem* Dispatch = GetWorld() ? GetWorld()->GetSubsystem<UOutboundDispatchSubsystem>() : nullptr;
+	if (!Dispatch)
 	{
-		AFactoryTransportRobot* Robot = Cast<AFactoryTransportRobot>(Actor);
+		return nullptr;
+	}
+
+	for (const TWeakObjectPtr<AFactoryTransportRobot>& RobotPtr : Dispatch->GetTransportRobots())
+	{
+		AFactoryTransportRobot* Robot = RobotPtr.Get();
 		if (Robot && Robot->CurrentTask.TaskID == TripTaskID)
 		{
 			return Robot;
@@ -785,6 +961,7 @@ bool AFactoryAtlasRobot::TryHandleFinalHopBrokenBlock(AFactoryAgentBase* BrokenA
 	AbandonAnyActiveWaypointRoute();
 	CurrentAssignment = FStationAssignment();
 	PendingSlotReservation = FPendingSlotReservation();
+	ResetCurrentLegProgress();
 	SetState(EAgentState::Idle);
 
 	// 버그 수정 — 방금 재큐잉한 배정을 같은 콜스택 안에서 동기적으로 다시 스윕하면(과거 실제 재현된
@@ -845,29 +1022,42 @@ void AFactoryAtlasRobot::ContinueShelfAssignment()
 
 	if (bEmit)
 	{
-		if (!HeldItem)
+		// 버그 수정(사용자 리포트, 2026-07-26) — HeldItem만으로 "아직 안 집음"을 판단하면, 건네주기가
+		// GrabContact 시점에 완료돼 HeldItem이 다시 비워진 뒤 재진입할 때 이걸 "아직 안 집음"으로
+		// 착각해 이미 빈 슬롯을 다시 집으려 시도한다. bHasGrabbedForCurrentLeg로 이 leg에서 이미
+		// 집었는지 별도 추적.
+		if (!HeldItem && !bHasGrabbedForCurrentLeg)
 		{
 			if (!TransferItem(Shelf, nullptr) || !HeldItem)
 			{
 				return;
 			}
 		}
+		bHasGrabbedForCurrentLeg = true;
 
-		AFactoryTransportRobot* Robot = FindWaitingTransportRobot(TripTaskID, false);
-		if (!Robot)
+		// 버그 수정(사용자 리포트, 2026-08-04) — 아래 "인계 절반"도 집기와 대칭으로 leg당 한 번만 시도한다.
+		// 예전엔 매 틱 TransferItem을 다시 불렀는데, GrabContact로 HeldItem이 비워진 뒤의 재호출은
+		// TransferItem 입장에서 "손에 아무것도 없음"이라 항상 실패했다. 그 실패가 leg 완료 블록보다
+		// 먼저 return을 태워 OnAssignmentExhausted에 영원히 도달하지 못했다(bHasDeliveredForCurrentLeg 주석 참고).
+		if (!bHasDeliveredForCurrentLeg)
 		{
-			return;
-		}
+			AFactoryTransportRobot* Robot = FindWaitingTransportRobot(TripTaskID, false);
+			if (!Robot)
+			{
+				return;
+			}
 
-		if (!TransferItem(nullptr, Robot))
-		{
-			return;
+			if (!TransferItem(nullptr, Robot))
+			{
+				return;
+			}
+			bHasDeliveredForCurrentLeg = true;
+			ClearTransportRobotIgnore(Robot);
 		}
-		ClearTransportRobotIgnore(Robot);
 	}
 	else // receive (ShelfInboundZone)
 	{
-		if (!HeldItem)
+		if (!HeldItem && !bHasGrabbedForCurrentLeg)
 		{
 			AFactoryTransportRobot* Robot = FindWaitingTransportRobot(TripTaskID, true);
 			if (!Robot)
@@ -881,14 +1071,30 @@ void AFactoryAtlasRobot::ContinueShelfAssignment()
 			}
 			ClearTransportRobotIgnore(Robot);
 		}
+		bHasGrabbedForCurrentLeg = true;
 
-		if (!TransferItem(nullptr, Shelf))
+		if (!bHasDeliveredForCurrentLeg)
 		{
-			return;
+			if (!TransferItem(nullptr, Shelf))
+			{
+				return;
+			}
+			bHasDeliveredForCurrentLeg = true;
 		}
 	}
 
+	// 버그 수정(사용자 리포트, 2026-07-26) — TransferItem은 시각 완료(GrabContact) 전에도 장부 처리가
+	// 끝나면 즉시 true를 반환한다. HeldItem이 실제로 비워질 때까지(=몽타주가 GrabContact에 도달해
+	// DetachHeldItem이 실행될 때까지) 기다리지 않으면, 애니메이션이 막 시작됐는데 벌써 다음 슬롯 이동/
+	// 상태 전환을 해버려 몽타주가 재생될 틈도 없이 끊기는 것처럼 보인다. 여기까지 왔으면 인계 자체는
+	// 이미 성공했으므로(위 플래그), 순수하게 시각 완료만 기다리는 지점이다.
+	if (HeldItem)
+	{
+		return;
+	}
+
 	// 이번 슬롯의 leg 완료 — 남은 슬롯이 있으면 그 위치로, 없으면(RemainingCount<=0) 배정 종료.
+	ResetCurrentLegProgress();
 	if (CurrentAssignment.RemainingCount > 0 && PopNextReservedSlot())
 	{
 		// 버그 수정(사용자 리포트) — 같은 배정 안에서 다음 슬롯으로 넘어가는 이 지점이 예전부터
@@ -924,7 +1130,10 @@ void AFactoryAtlasRobot::ContinueTrayAssignment()
 
 	if (bEmit)
 	{
-		if (!HeldItem)
+		// 버그 수정(사용자 리포트, 2026-07-26) — ContinueShelfAssignment와 동일한 이유로
+		// bHasGrabbedForCurrentLeg를 HeldItem과 별도로 확인(재진입 시 이미 빈 슬롯을 다시 집으려는
+		// 시도 방지).
+		if (!HeldItem && !bHasGrabbedForCurrentLeg)
 		{
 			// 컨베이어가 끝(End)까지 다 이동해서 멈춘 뒤에만 집는다 — 아직 이동 중이면 다음 재시도 때 다시 확인.
 			if (!Tray->bIsHaltedAtEnd)
@@ -937,22 +1146,29 @@ void AFactoryAtlasRobot::ContinueTrayAssignment()
 				return;
 			}
 		}
+		bHasGrabbedForCurrentLeg = true;
 
-		AFactoryTransportRobot* Robot = FindWaitingTransportRobot(TripTaskID, false);
-		if (!Robot)
+		// 버그 수정(사용자 리포트, 2026-08-04) — ContinueShelfAssignment와 동일한 이유로 인계 절반도
+		// leg당 한 번만 시도한다(bHasDeliveredForCurrentLeg 주석 참고).
+		if (!bHasDeliveredForCurrentLeg)
 		{
-			return;
-		}
+			AFactoryTransportRobot* Robot = FindWaitingTransportRobot(TripTaskID, false);
+			if (!Robot)
+			{
+				return;
+			}
 
-		if (!TransferItem(nullptr, Robot))
-		{
-			return;
+			if (!TransferItem(nullptr, Robot))
+			{
+				return;
+			}
+			bHasDeliveredForCurrentLeg = true;
+			ClearTransportRobotIgnore(Robot);
 		}
-		ClearTransportRobotIgnore(Robot);
 	}
 	else
 	{
-		if (!HeldItem)
+		if (!HeldItem && !bHasGrabbedForCurrentLeg)
 		{
 			AFactoryTransportRobot* Robot = FindWaitingTransportRobot(TripTaskID, true);
 			if (!Robot)
@@ -966,15 +1182,27 @@ void AFactoryAtlasRobot::ContinueTrayAssignment()
 			}
 			ClearTransportRobotIgnore(Robot);
 		}
+		bHasGrabbedForCurrentLeg = true;
 
-		if (!TransferItem(nullptr, Tray))
+		if (!bHasDeliveredForCurrentLeg)
 		{
-			return;
+			if (!TransferItem(nullptr, Tray))
+			{
+				return;
+			}
+			bHasDeliveredForCurrentLeg = true;
 		}
+	}
+
+	// 시각 완료(GrabContact가 HeldItem을 비움) 대기 — ContinueShelfAssignment와 동일.
+	if (HeldItem)
+	{
+		return;
 	}
 
 	// 이번 트립 종료 — 다음 트립이 남아있으면(RemainingCount는 TransferItem이 이미 감소시킴) 새
 	// TripTaskID만 꺼내고 위치는 그대로 머문다(Tray는 슬롯 이동이 없음). 없으면 배정을 종료한다.
+	ResetCurrentLegProgress();
 	if (CurrentAssignment.RemainingCount > 0 && PopNextReservedSlot())
 	{
 		if (AFactoryAIController* AIController = Cast<AFactoryAIController>(GetController()))
@@ -1018,6 +1246,7 @@ void AFactoryAtlasRobot::OnAssignmentExhausted()
 
 	CurrentAssignment = FStationAssignment();
 	PendingSlotReservation = FPendingSlotReservation();
+	ResetCurrentLegProgress();
 
 	// 유휴 전환 즉시 재배정을 시도한다. 자기 자신만 재시도하면, 방금 반납한 존을 노리며 대기 중이던
 	// 다른 아틀라스가 여전히 놓칠 수 있어(IsZoneOccupied 체크로 건너뛰어져 있던 배정) 전체 스윕으로 처리한다.
@@ -1057,6 +1286,280 @@ void AFactoryAtlasRobot::OnTaskCompleted()
 void AFactoryAtlasRobot::ClearIKReachFlag()
 {
 	bIsReachingForItem = false;
+}
+
+FRotator AFactoryAtlasRobot::GetCarriedItemLevelRotation() const
+{
+	// 헤더 주석 참고 — 상자를 지면과 수평으로 유지(Pitch/Roll=0)하되 몸통 방향은 따라간다(Yaw).
+	return FRotator(0.f, GetActorRotation().Yaw, 0.f);
+}
+
+FRotator AFactoryAtlasRobot::BuildLevelledHandRotation(FName YawSourceBone, const FRotator& HandOffset) const
+{
+	// 버그 수정(사용자 리포트, 2026-08-05) — 수평 유지에 필요한 건 Pitch/Roll을 0으로 만드는 것뿐이다.
+	// 예전엔 Yaw까지 액터 Yaw로 강제해 애니메이션이 만든 팔 방향을 버렸고, 그래서 팔이 어디를 향하든
+	// 손만 몸통 정면을 보게 돼 손목이 꺾였다. 이제 Yaw는 팔이 실제로 향하는 방향을 그대로 쓴다.
+	const USkeletalMeshComponent* SkeletalMesh = GetMesh();
+	if (!SkeletalMesh || !SkeletalMesh->DoesSocketExist(YawSourceBone))
+	{
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 손목 수평 계산 — 기준 본(%s)을 찾지 못해 액터 Yaw로 대체"),
+			*DisplayName, *YawSourceBone.ToString());
+		return FRotator(GetCarriedItemLevelRotation().Quaternion() * HandOffset.Quaternion());
+	}
+
+	const FRotator SourceWorldRotation = SkeletalMesh->GetSocketRotation(YawSourceBone);
+	const FRotator LevelledRotation(0.f, SourceWorldRotation.Yaw, 0.f);
+
+	// 수평 회전을 먼저 잡고, 그 로컬 축 기준으로 손별 오프셋을 얹는다(쿼터니언 곱의 우측 항이
+	// 좌측 항의 로컬 공간에서 적용된다).
+	return FRotator(LevelledRotation.Quaternion() * HandOffset.Quaternion());
+}
+
+FRotator AFactoryAtlasRobot::GetCarriedItemRightHandRotation() const
+{
+	return BuildLevelledHandRotation(RightHandYawSourceBone, CarriedItemRightHandRotationOffset);
+}
+
+FRotator AFactoryAtlasRobot::GetCarriedItemLeftHandRotation() const
+{
+	return BuildLevelledHandRotation(LeftHandYawSourceBone, CarriedItemLeftHandRotationOffset);
+}
+
+bool AFactoryAtlasRobot::TryGetWorkMarkerLocation(FVector& OutLocation) const
+{
+	if (const AHorizontalTray* Tray = Cast<AHorizontalTray>(CurrentAssignment.TargetZoneOwner.Get()))
+	{
+		if (!Tray->ItemEndMarker)
+		{
+			UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 작업 마커 위치 확인 실패 — %s에 ItemEndMarker가 없음"), *DisplayName, *Tray->GetName());
+			return false;
+		}
+		OutLocation = Tray->ItemEndMarker->GetComponentLocation();
+		return true;
+	}
+
+	if (const AStorageShelf* Shelf = Cast<AStorageShelf>(CurrentAssignment.TargetZoneOwner.Get()))
+	{
+		if (!PendingSlotReservation.bIsValid)
+		{
+			UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 작업 마커 위치 확인 실패 — %s 접근인데 진행 중인 슬롯 정보가 없음"), *DisplayName, *Shelf->GetName());
+			return false;
+		}
+		OutLocation = Shelf->GetSlotMarkerTransform(PendingSlotReservation.FloorIndex, PendingSlotReservation.SlotIndex).GetLocation();
+		return true;
+	}
+
+	UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 작업 마커 위치 확인 실패 — TargetZoneOwner가 Tray도 Shelf도 아님"), *DisplayName);
+	return false;
+}
+
+UAnimMontage* AFactoryAtlasRobot::GetShelfGrabMontage(int32 FloorIndex) const
+{
+	// Docs에 없는 구현값 — 선반이 3층 구성이라는 전제(사용자가 설명한 "1층/3층") 하에 0=1층, 2=3층,
+	// 그 사이(1)를 2층으로 본다. 실제 층수가 다르면 이 임계값을 다시 잡아야 한다.
+	if (FloorIndex <= 0)
+	{
+		return GrabMontage_Shelf1F;
+	}
+
+	if (FloorIndex >= 2)
+	{
+		return GrabMontage_Shelf3F;
+	}
+
+	return GrabMontage_Shelf2F;
+}
+
+bool AFactoryAtlasRobot::IsContactPoseFirstGrabMontage(const UAnimMontage* Montage) const
+{
+	// 사용자 지시(2026-08-05) — 트레이 몽타주만 "접촉 포즈에서 시작해 당겨오는" 방향으로 제작돼 있어
+	// 역재생 → 정재생 순으로 왕복한다. 선반 3종과 배송로봇용은 반대로 제작돼 정재생 → 역재생 순이다.
+	return Montage != nullptr && Montage == GrabMontage_Tray;
+}
+
+void AFactoryAtlasRobot::PlayGrabMontage(UAnimMontage* Montage, const FVector& HandTargetLocation)
+{
+	// 사용자 지시(2026-08-05) — 아틀라스는 자기가 상호작용하는 대상(선반 슬롯 / 트레이 종점 / 배송로봇
+	// 소켓)을 바라본 뒤에 작업해야 한다. HandTargetLocation이 곧 그 대상이므로 여기서 한 번에 처리하면
+	// TransferItem의 6개 분기 전부가 자동으로 같은 규칙을 따른다.
+	// 도착 시점의 "작업 마커 바라보기"(OnArrivedAtDestination)와 대상이 다를 수 있다 — 특히 배송로봇
+	// 핸드오프는 마커 반대편이라 여기서 다시 돌아야 한다.
+	const float TargetYaw = ComputeYawToFaceLocation(HandTargetLocation);
+	const float YawDelta = FMath::Abs(FRotator::NormalizeAxis(TargetYaw - GetActorRotation().Yaw));
+	if (YawDelta > GrabFacingYawToleranceDegrees)
+	{
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] 상호작용 대상 정렬 — %.1f도 회전 후 작업 시작(목표 %s)"),
+			*DisplayName, YawDelta, *HandTargetLocation.ToString());
+		PendingGrabMontage = Montage;
+		PendingGrabHandTarget = HandTargetLocation;
+		bHasPendingGrabMontage = true;
+		BeginTurnInPlaceToFaceRotation(TargetYaw);
+		return;
+	}
+
+	StartGrabMontage(Montage, HandTargetLocation);
+}
+
+void AFactoryAtlasRobot::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	// 손목은 "지면과 수평"만 유지하고 방향은 몸을 따라간다 — 월드 방향에 고정되면 몸이 도는 순간
+	// 손목이 꺾인다(헤더 CurrentIKHandRotation 주석 참고).
+	CurrentIKHandRotation = FRotator(0.f, GetActorRotation().Yaw, 0.f);
+
+	// 사용자 지시(2026-08-05) — 들고 있는 상자에는 아무 처리도 하지 않는다. 소켓에 부착돼 있으니
+	// 서드퍼슨 캐릭터 손에 붙인 총과 똑같이 손을 따라다니면 그만이고, 상자 쪽에서 손/소켓 Transform에
+	// 영향을 주는 순간 손목이 꺾인다. 한때 여기서 상자 회전을 매 프레임 수평으로 되돌렸으나 그게 바로
+	// 그 간섭이라 제거했다.
+}
+void AFactoryAtlasRobot::OnTurnInPlaceCompleted()
+{
+	if (!bHasPendingGrabMontage)
+	{
+		// 이동 전 정렬 회전 등 그랩과 무관한 회전 — 정상 경로다.
+		return;
+	}
+
+	UAnimMontage* Montage = PendingGrabMontage;
+	const FVector HandTargetLocation = PendingGrabHandTarget;
+	PendingGrabMontage = nullptr;
+	bHasPendingGrabMontage = false;
+
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] 상호작용 대상 정렬 완료 — 그랩 시작"), *DisplayName);
+	StartGrabMontage(Montage, HandTargetLocation);
+}
+
+void AFactoryAtlasRobot::StartGrabMontage(UAnimMontage* Montage, const FVector& HandTargetLocation)
+{
+	CurrentIKHandTarget = HandTargetLocation;
+
+	// CurrentIKHandRotation은 여기서 스냅샷하지 않는다 — Tick이 매 프레임 액터 Yaw를 따라가게 갱신한다
+	// (버그 수정, 2026-08-05 — 헤더 주석 참고). 이 함수는 회전이 이미 끝난 뒤에만 호출되므로 그 시점의
+	// 액터 Yaw가 곧 대상 방향이다.
+	bIsReachingForItem = true;
+
+	// 버그 수정(사용자 지시) — 몽타주가 지정돼 있으면 그 실제 길이만큼, 없으면(아직 애셋 미제작)
+	// 기존 IKReachHoldSeconds만큼 bIsReachingForItem을 유지한다(하위 호환).
+	float HoldSeconds = IKReachHoldSeconds;
+	if (Montage)
+	{
+		if (UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
+		{
+			// 블렌드 인 시간은 각 몽타주 애셋의 Blend In을 그대로 쓴다(사용자 지시, 2026-08-04) —
+			// 필요한 값이 몽타주마다 달라(1층 선반의 큰 앉기 동작 vs 트레이의 작은 동작) C++에서
+			// 일괄 통제하지 않고 애셋별로 직접 조정한다.
+			//
+			// 그랩 애니메이션은 편도로만 제작하고, 접촉 지점(GrabContact Notify)에서 재생 방향을 뒤집어
+			// "물품을 향해 팔 내밀기 → 잡기 → 당겨오기"를 왕복 한 번으로 완성한다(부착 시점 = 방향 전환 시점).
+			// 접촉 포즈가 타임라인의 어느 끝에 있는지는 애셋마다 다르므로(IsContactPoseFirstGrabMontage),
+			// 시작 위치와 초기 방향을 그에 맞춰 정한다 — 접촉이 프레임 0이면 끝에서 역방향으로,
+			// 접촉이 마지막 프레임이면 0에서 정방향으로 출발한다.
+			const float PlayRate = FMath::Max(GrabMontagePlayRate, KINDA_SMALL_NUMBER);
+			const float MontageLength = Montage->GetPlayLength();
+			const bool bContactPoseFirst = IsContactPoseFirstGrabMontage(Montage);
+			const float PlayedLength = AnimInstance->Montage_Play(
+				Montage,
+				bContactPoseFirst ? -PlayRate : PlayRate,
+				EMontagePlayReturnType::MontageLength,
+				bContactPoseFirst ? MontageLength : 0.f);
+			if (PlayedLength > 0.f)
+			{
+				// 왕복(시작단→접촉→시작단)이라 편도 길이의 약 2배가 소요된다.
+				HoldSeconds = (MontageLength * 2.f) / PlayRate;
+			}
+		}
+	}
+	else
+	{
+		// 버그 수정(사용자 지시) — 몽타주가 없으면(에셋 미제작) GrabContact Notify가 영영 안 뜨므로,
+		// 보류해둔 시각 처리를 여기서 즉시 실행해 몽타주 도입 전의 "즉시 처리" 동작을 그대로 보존한다.
+		HandleGrabContactReached();
+	}
+
+	GetWorldTimerManager().SetTimer(IKReachTimerHandle, this, &AFactoryAtlasRobot::ClearIKReachFlag, HoldSeconds, false);
+}
+
+void AFactoryAtlasRobot::OnMontageNotifyBegin(FName NotifyName, const FBranchingPointNotifyPayload& BranchingPointPayload)
+{
+	// 디버그 편의(사용자 리포트, 2026-07-26) — 이름 일치 여부와 무관하게, 이 함수 자체에 뭐라도 도달하는지
+	// 먼저 확인. 이 로그조차 안 뜨면 바인딩이 진짜 안 걸린 것(BindMontageNotifyDelegate 로그와 같이 확인),
+	// 뜨는데 이름이 GrabContactNotifyName(기본 "GrabContact")과 다르면 몽타주 쪽 Notify 이름 불일치.
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] OnMontageNotifyBegin 도달 — NotifyName=%s, GrabContactNotifyName=%s"),
+		*DisplayName, *NotifyName.ToString(), *GrabContactNotifyName.ToString());
+
+	if (NotifyName == GrabContactNotifyName)
+	{
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] GrabContact Notify 도달"), *DisplayName);
+		HandleGrabContactReached();
+	}
+}
+
+void AFactoryAtlasRobot::HandleGrabContactReached()
+{
+	// 사용자 지시(2026-07-26) — 보류해둔 시각 부착/해제를 손이 실제로 닿는 이 시점에 실행.
+	// 이 람다는 TransferItem이 분기별로 세팅하며, 그 자체가 사용자가 요구한 "들고 있으면 소켓에서 떼고,
+	// 안 들고 있으면 소켓에 붙인다"를 구현한다 — 다만 판단을 여기(Notify 시점)가 아니라 TransferItem
+	// 시점에 내린다. 여기서 HeldItem만 보고 즉석 판단하면 안 되는 이유가 둘 있다:
+	//   ① 엔진이 역재생 중에도 이 Notify를 다시 발동시켜(아래 ③ 주석 참고) 방금 붙인 상자를 곧바로
+	//      다시 떼어버린다.
+	//   ② 어떤 아이템을 붙일지 / 뗀 뒤 어디로 스냅할지(선반 슬롯 마커, 트레이 종점) / 배송로봇 쪽
+	//      페이로드를 같이 붙이고 뗄지 같은 문맥이 Notify 시점엔 없다.
+	// 한 번 실행하면 즉시 비워, 재발동해도 두 번 실행되지 않게 한다.
+	if (PendingGrabContactAction)
+	{
+		PendingGrabContactAction();
+		PendingGrabContactAction = nullptr;
+	}
+	else
+	{
+		// 되감으며 이 Notify를 다시 지나갈 때 정상적으로 도달하는 경로라 Warning은 과하다(위 ① 참고).
+		UE_LOG(LogFactoryDispatch, Verbose, TEXT("[%s] GrabContact 재발동 — 보류된 부착/해제가 이미 처리됨(역재생 중 재진입으로 정상)"), *DisplayName);
+	}
+
+	// 버그 수정(사용자 지시) — 이번 그랩이 배송로봇과의 핸드오프였을 때만, 손이 실제로 닿는 이 시점에
+	// "동작 완료" 신호를 보낸다(선반/트레이 그랩이면 PendingHandoffNotifyRobot이 비어있어 아무 일도 안 함).
+	// 위 PendingGrabContactAction 실행 후에 호출해야, 배송로봇 쪽 PayloadItem 부착/해제가 먼저 반영된
+	// 상태에서 NotifyAtlasHandoffMotionComplete의 "PayloadItem 유무로 방향 판단" 로직이 정확히 동작한다.
+	if (AFactoryTransportRobot* Robot = PendingHandoffNotifyRobot.Get())
+	{
+		Robot->NotifyAtlasHandoffMotionComplete();
+	}
+	PendingHandoffNotifyRobot = nullptr;
+
+	// ③ 사용자 지시(2026-08-04) — 여기가 애니메이션의 접촉 지점이자 **재생 방향 전환점**이다.
+	// 지금까지 화면상으로는 "물품을 향해 팔을 내미는" 동작이었고(PlayGrabMontage가 접촉 포즈의 반대편
+	// 끝에서 출발시킨다), 여기서 방향을 뒤집으면 "잡고 당겨오는" 동작이 이어진다.
+	// 부착 시점과 방향 전환 시점이 원래 같은 순간이라 Notify 하나로 충분하다 — 한때 둘로 나눴다가
+	// "GrabReverse는 반드시 GrabContact 뒤"라는 애셋 쪽 배치 제약이 생겨 사고가 났고, 다시 합쳤다.
+	//
+	// [참고 — 방향 전환 지점에서 Idle이 비치던 문제] 엔진의 자동 블렌드 아웃은 몽타주 끝에서가 아니라
+	// "끝나기 BlendOut 시간만큼 전"에 시작된다(AnimMontage.cpp의 `PlayTimeToEnd <= BlendOutTriggerTime`
+	// 판정 — 역방향 재생 중에는 "끝"이 프레임 0 쪽이다). Notify를 그 경계 근처에 두면 이미 페이드가
+	// 진행 중이라 방향을 뒤집어도 가중치가 계속 떨어져 그 틈으로 Idle State가 비친다. 해결은 코드가 아니라
+	// 몽타주 애셋의 `Blend Out Trigger Time`을 0으로 두는 것(사용자 확인 완료).
+	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	UAnimMontage* ActiveMontage = AnimInstance ? AnimInstance->GetCurrentActiveMontage() : nullptr;
+	if (!ActiveMontage)
+	{
+		// 몽타주 미배정 시의 즉시 폴백 경로(PlayGrabMontage 참고) — 전환할 대상 자체가 없다. 정상.
+		return;
+	}
+
+	// 목표 방향은 언제나 "출발 방향의 반대"다 — 접촉 포즈가 프레임 0인 애셋(트레이)은 역재생으로
+	// 출발했으니 정방향으로, 나머지는 정재생으로 출발했으니 역방향으로 뒤집는다.
+	const float PlayRate = FMath::Max(GrabMontagePlayRate, KINDA_SMALL_NUMBER);
+	const float TargetPlayRate = IsContactPoseFirstGrabMontage(ActiveMontage) ? PlayRate : -PlayRate;
+
+	// 엔진은 역방향 재생 중에도 Notify를 다시 발동시키고(AnimMontage.cpp의 FindFirstBranchingPointMarker
+	// bSearchBackwards 경로), 방향을 뒤집은 직후 이 Notify를 곧바로 다시 지나가기도 한다.
+	// 이미 목표 방향이면 아무것도 하지 않아야 정↔역을 무한 왕복하지 않는다.
+	if ((AnimInstance->Montage_GetPlayRate(ActiveMontage) > 0.f) == (TargetPlayRate > 0.f))
+	{
+		return;
+	}
+
+	AnimInstance->Montage_SetPlayRate(ActiveMontage, TargetPlayRate);
 }
 
 void AFactoryAtlasRobot::AttachHeldItem(ALogisticsItem* Item)

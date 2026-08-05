@@ -147,7 +147,7 @@ void AFactoryTransportRobot::AcceptTransportTask(const FTransportTask& Task)
 	}
 }
 
-void AFactoryTransportRobot::OnItemGivenByAtlas(ALogisticsItem* Item)
+void AFactoryTransportRobot::AttachPayloadVisualOnly(ALogisticsItem* Item)
 {
 	PayloadItem = Item;
 	if (Item && BodyMeshComponent)
@@ -162,7 +162,19 @@ void AFactoryTransportRobot::OnItemGivenByAtlas(ALogisticsItem* Item)
 		const FName SocketName = BodyMeshComponent->DoesSocketExist(PayloadItemSocketName) ? PayloadItemSocketName : NAME_None;
 		Item->AttachToComponent(BodyMeshComponent, FAttachmentTransformRules::SnapToTargetNotIncludingScale, SocketName);
 	}
+}
 
+void AFactoryTransportRobot::DetachPayloadVisualOnly()
+{
+	if (PayloadItem)
+	{
+		PayloadItem->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		PayloadItem = nullptr;
+	}
+}
+
+void AFactoryTransportRobot::OnItemGivenByAtlas()
+{
 	if (UGameInstance* GI = GetGameInstance())
 	{
 		if (UFactoryEventBusSubsystem* EventBus = GI->GetSubsystem<UFactoryEventBusSubsystem>())
@@ -179,23 +191,45 @@ void AFactoryTransportRobot::OnItemGivenByAtlas(ALogisticsItem* Item)
 		}
 	}
 
-	TryStartMoveToPoint(CurrentTask.DropoffPoint.Get(), false);
+	// 버그 수정(사용자 지시) — 출발은 더 이상 여기서 즉시 하지 않는다. 지붕이 열린 채 팔과 부딪히며
+	// 움직이지 않도록, 아틀라스의 핸드오프 몽타주 완료 신호(NotifyAtlasHandoffMotionComplete)를 받은
+	// 뒤에야 출발한다.
 }
 
 void AFactoryTransportRobot::OnItemCollectedByAtlas()
 {
-	if (PayloadItem)
-	{
-		PayloadItem->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-		PayloadItem = nullptr;
-	}
-
 	// 버그 수정 — 지금 서있던 지점이 트레이 작업 지점이었다면(출고 트레이 등) 여기서 반납해야 다음
 	// 배송로봇이 같은 지점으로 이동을 시도할 수 있다. OnTaskCompleted 이후 경로(다음 트립 수락/대기실행)는
 	// 전부 TryStartMoveToPoint를 거치지 않는 경우가 있어(TryHeadToIdleZone 등) 여기서 명시적으로 반납한다.
 	ReleaseReservedTrayZone();
 
-	OnTaskCompleted();
+	// 버그 수정(사용자 지시) — 트립 완료 처리는 더 이상 여기서 즉시 하지 않는다. NotifyAtlasHandoffMotionComplete
+	// 참고.
+}
+
+void AFactoryTransportRobot::NotifyAtlasHandoffMotionComplete()
+{
+	BP_OnRoofCloseRequested();
+
+	if (PayloadItem)
+	{
+		// 방금 아틀라스에게서 물품을 받았다(OnItemGivenByAtlas가 이미 부착 완료) — 이제 출발.
+		TryStartMoveToPoint(CurrentTask.DropoffPoint.Get(), false);
+	}
+	else
+	{
+		// 방금 아틀라스에게 물품을 내줬다(OnItemCollectedByAtlas가 이미 비움) — 트립 완료 처리.
+		OnTaskCompleted();
+	}
+}
+
+FVector AFactoryTransportRobot::GetItemSocketWorldLocation() const
+{
+	if (BodyMeshComponent && BodyMeshComponent->DoesSocketExist(PayloadItemSocketName))
+	{
+		return BodyMeshComponent->GetSocketLocation(PayloadItemSocketName);
+	}
+	return GetActorLocation();
 }
 
 void AFactoryTransportRobot::OnArrivedAtDestination()
@@ -213,6 +247,24 @@ void AFactoryTransportRobot::OnArrivedAtDestination()
 	// 도착 후 스스로 트레이/선반을 건드리지 않고 파킹 — 아틀라스가 TransferItem으로 다가와야 다음 단계로 넘어간다.
 	SetState(EAgentState::Working);
 	EvaluateRotationOrContinue();
+
+	// 버그 수정(사용자 지시) — 로테이션(교대)이나 고장으로 자리를 뜨지 않고 실제로 이 마커에서 계속
+	// 작업하는 경우에만(EvaluateRotationOrContinue 이후에도 여전히 Working) 마커 쪽을 부드럽게 바라본다.
+	// PayloadItem 유무로 지금 도착한 지점이 픽업/드롭오프 중 어느 쪽인지 판별.
+	if (CurrentState == EAgentState::Working)
+	{
+		// 버그 수정(사용자 지시) — 지붕 개방은 아틀라스와 신호 주고받지 않고 작업마커 도착 시점에 자동.
+		BP_OnRoofOpenRequested();
+
+		const bool bIsPickupSide = (PayloadItem == nullptr);
+		AActor* ArrivedPoint = bIsPickupSide ? CurrentTask.PickupPoint.Get() : CurrentTask.DropoffPoint.Get();
+		if (ArrivedPoint)
+		{
+			// 사용자 지시(2026-08-05) — 아틀라스와 동일하게 작업 마커를 바라보되, Z축으로 90도(기본) 더 회전.
+			BeginTurnInPlaceToFaceRotation(
+				ComputeYawToFaceLocation(GetTaskPointMarkerLocation(ArrivedPoint)) + WorkFacingYawOffsetDegrees);
+		}
+	}
 }
 
 void AFactoryTransportRobot::OnMoveFailedPermanently()
@@ -297,6 +349,27 @@ FVector AFactoryTransportRobot::GetTaskPointLocation(AActor* PointActor, bool bI
 	return PointActor ? PointActor->GetActorLocation() : FVector::ZeroVector;
 }
 
+FVector AFactoryTransportRobot::GetTaskPointMarkerLocation(AActor* PointActor) const
+{
+	if (const AHorizontalTray* Tray = Cast<AHorizontalTray>(PointActor))
+	{
+		if (!Tray->ItemEndMarker)
+		{
+			UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 작업 마커 위치 확인 실패 — %s에 ItemEndMarker가 없어 액터 원점으로 대체"), *DisplayName, *Tray->GetName());
+			return Tray->GetActorLocation();
+		}
+		return Tray->ItemEndMarker->GetComponentLocation();
+	}
+
+	if (const AStorageShelf* Shelf = Cast<AStorageShelf>(PointActor))
+	{
+		return Shelf->GetSlotMarkerTransform(CurrentTask.FloorIndex, CurrentTask.SlotIndex).GetLocation();
+	}
+
+	UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 작업 마커 위치 확인 실패 — 도착 지점(%s)이 Tray도 Shelf도 아님"), *DisplayName, *GetNameSafe(PointActor));
+	return PointActor ? PointActor->GetActorLocation() : GetActorLocation();
+}
+
 AFactoryAtlasRobot* AFactoryTransportRobot::FindAtlasForTrip(const FGuid& TripTaskID) const
 {
 	if (!TripTaskID.IsValid())
@@ -304,11 +377,17 @@ AFactoryAtlasRobot* AFactoryTransportRobot::FindAtlasForTrip(const FGuid& TripTa
 		return nullptr;
 	}
 
-	TArray<AActor*> FoundAtlases;
-	UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFactoryAtlasRobot::StaticClass(), FoundAtlases);
-	for (AActor* Actor : FoundAtlases)
+	// 성능 수정(v1.0.0 정리) — GetCurrentTripPartner()(안전 트레이스 2종)와 CanProceedFromWaitbound()
+	// (Waitbound 재확인)가 둘 다 1초마다 부르는 경로다. 월드 전체 스캔 대신 레지스트리를 순회한다.
+	UOutboundDispatchSubsystem* Dispatch = GetWorld() ? GetWorld()->GetSubsystem<UOutboundDispatchSubsystem>() : nullptr;
+	if (!Dispatch)
 	{
-		AFactoryAtlasRobot* Atlas = Cast<AFactoryAtlasRobot>(Actor);
+		return nullptr;
+	}
+
+	for (const TWeakObjectPtr<AFactoryAtlasRobot>& AtlasPtr : Dispatch->GetAtlasRobots())
+	{
+		AFactoryAtlasRobot* Atlas = AtlasPtr.Get();
 		if (Atlas && Atlas->PendingSlotReservation.bIsValid && Atlas->PendingSlotReservation.TripTaskID == TripTaskID)
 		{
 			return Atlas;
