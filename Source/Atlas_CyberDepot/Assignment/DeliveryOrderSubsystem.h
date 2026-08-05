@@ -7,19 +7,19 @@
 #include "EventBus/FactoryEventTypes.h"
 #include "DeliveryOrderSubsystem.generated.h"
 
-// Docs/03_InventoryOrder.md에 값이 명시돼 있지 않아 TryAcceptOrder/OnOrderExpired에서 유추 가능한 최소 상태만 정의
+// Docs/03_InventoryOrder.md에 값이 명시돼 있지 않아 TryAcceptOrder에서 유추 가능한 최소 상태만 정의.
+// Expired는 v1.0.0 정리(2026-07-30)에서 제거 — 만료를 판정하던 RefreshOrderList()가 업체별 랜덤 타이머
+// 도입 이후 어디서도 호출되지 않아, 실제로는 어떤 주문도 이 상태가 되지 않는 사문 값이었다. 리플리케이트
+// 되는 값이 아니라 값 순서를 유지할 필요는 없다.
 UENUM(BlueprintType)
 enum class EOrderStatus : uint8
 {
 	Available,
 	Accepted,
 	Completed,
-	Expired,
 	// 8단계 — 예약됐지만 아직 로봇이 배정되지 않은 주문의 취소 결과(Docs/02_Multiplayer_RPC.md)
 	Cancelled
 };
-
-DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDeliveryResult, const FGuid&, bool);
 
 USTRUCT(BlueprintType)
 struct FDeliveryOrder
@@ -83,23 +83,20 @@ public:
 	UPROPERTY(BlueprintReadOnly)
 	TArray<FDeliveryOrder> ActiveOrders;
 
+	// TryPlaceTestOrder가 만드는 즉석 주문의 Deadline 계산에만 쓰인다(정기 갱신 루프는 업체별 랜덤 타이머로
+	// 대체돼 사라졌다 — 아래 TryPlaceTestOrder 주석 참고).
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Order")
 	float OrderRefreshIntervalSeconds = 60.f;
 
-	FOnDeliveryResult OnDeliveryResult;
-
-	void RefreshOrderList();
-
-	// Docs에 없는 구현값 — 6단계 사이클 테스트용. 실제 주문 목록 갱신(RefreshOrderList)은 아직 신규 주문을
-	// 생성하지 않아(품목/수량 랜덤화 규칙 미정, 후속 밸런싱 단계), 지정한 품목/수량으로 주문을 즉석 생성해
-	// ActiveOrders에 추가한 뒤 바로 TryAcceptOrder까지 호출한다.
+	// Docs에 없는 구현값 — 6단계 사이클 테스트용. 지정한 품목/수량으로 주문을 즉석 생성해 ActiveOrders에
+	// 추가한 뒤 바로 TryAcceptOrder까지 호출한다. v1.0.0 정리(2026-07-30) 시점에도 레벨 블루프린트가 실제로
+	// 이 함수를 호출하고 있어(테스트 훅) 유지한다.
 	UFUNCTION(BlueprintCallable)
 	bool TryPlaceTestOrder(EItemType ItemType, int32 Quantity);
 
 	bool TryAcceptOrder(const FGuid& OrderID);
 	// 8단계 — Accepted 상태이면서 아직 로봇 배정 전인 주문만 취소 가능
 	bool TryCancelOrder(const FGuid& OrderID);
-	void OnOrderExpired(const FGuid& OrderID);
 	// 버그 수정(사용자 지시, 2026-07-24) — UOutboundDispatchSubsystem이 이 주문에서 파생된 작업을 전부
 	// 끝내면 호출. Accepted 상태일 때만 Completed로 전환한다(Cancelled/Expired 등이면 무시).
 	void MarkOrderCompleted(const FGuid& OrderID);
