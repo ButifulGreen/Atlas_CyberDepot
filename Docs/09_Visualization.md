@@ -4,26 +4,13 @@
 
 이벤트 버스/스냅샷 데이터를 구독해 화면에 표현하는 순수 구독자 레이어. 게임 로직에 영향을 주지 않는다. 관제실 대시보드는 2차 목표다.
 
-> **v1.0.0 범위 확정(2026-07-22)**: 미니맵(`UMinimapWidget`/`UCongestionHeatmapSubsystem`)과 `UAgentStatusIndicatorWidget`은 v1.0.0에서 제외한다 — 향후 재도입 여부도 미정. 순수 시각화 레이어라 게임 로직에 영향이 없고(위 문단 참고), 이미 `AFactoryAgentBase`의 디버그 라벨(OperationCount, Broken 시 빨강)로 상태 확인이 대체 가능해 급하지 않다고 판단. 코드(데이터/바인딩 로직)는 그대로 남겨두되 추가 작업은 하지 않는다. v1.0.0 범위에 남는 건 `UVendorOrderListWidget`(주문 UI) 뿐이다.
+> **v1.0.0 범위 확정(2026-07-22)**: 미니맵(`UMinimapWidget`/`UCongestionHeatmapSubsystem`)과 `UAgentStatusIndicatorWidget`은 v1.0.0에서 제외한다 — 향후 재도입 여부도 미정. 순수 시각화 레이어라 게임 로직에 영향이 없고(위 문단 참고), 이미 `AFactoryAgentBase`의 디버그 라벨(OperationCount, Broken 시 빨강)로 상태 확인이 대체 가능해 급하지 않다고 판단. v1.0.0 범위에 남는 건 `UVendorOrderListWidget`(주문 UI) 뿐이다.
 
-### `UCongestionHeatmapSubsystem` (UWorldSubsystem)
-- 멤버
-  - `TMap<FIntPoint, float> CellCongestionScore` (그리드 셀 단위 이동 경로 누적치)
-  - `float UpdateIntervalSeconds = 8.f`
-  - `float DecayRatePerUpdate = 0.85f`
-- 함수
-  - `void OnAgentSnapshot(const FStateSnapshot& Snapshot)` (이동 경로 누적)
-  - `void TickRecompute(float DeltaTime)` (UpdateIntervalSeconds마다 감쇠 후 재계산, 매 틱 연산 금지)
-  - `TArray<FCongestionCell> GetCurrentSnapshot() const`
-
-### `FCongestionCell` (USTRUCT)
-- `FIntPoint GridCoord`, `float Score`, `bool bHasActiveAnomaly` (고장/정비 발생 경로 마킹용)
-
-> **구현 비고**: `TickRecompute(float DeltaTime)`는 `UCongestionHeatmapSubsystem`이 `FTickableGameObject`를 함께 상속해 매 틱 호출되며, 내부에서 경과 시간을 누적하다가 `UpdateIntervalSeconds`에 도달했을 때만 감쇠 연산을 수행한다("매 틱 연산 금지" 요구사항 충족). `FVector Location`을 그리드 셀로 변환하는 단위 크기는 Docs에 없어 `GridCellSize`(밸런싱 값, 기본 200)로 노출했다. `bHasActiveAnomaly` 마킹은 `UpdateIntervalSeconds` 주기마다 함께 정리(초기화)된다.
-
-### `UMinimapWidget` (UUserWidget) — v1.0.0 제외
-- 멤버: `UCongestionHeatmapSubsystem* HeatmapSource`
-- 함수: `void RefreshOverlay()`, `void OnAnomalyMarkerAdded(const FAnomalyEvent& Event)`
+> **코드 삭제(2026-07-30, v1.0.0 정리)**: 위 결정 당시엔 "코드는 그대로 남겨두되 추가 작업은 하지 않는다"였으나, 남겨둔 코드가 **비용 없이 잠자고 있지 않다는 것**이 v1.0.0 정리 분석에서 드러나 `UMinimapWidget`/`UCongestionHeatmapSubsystem`/`FCongestionCell`을 실제로 삭제했다. 근거:
+> - `UMinimapWidget`은 BP 서브클래스가 존재하지 않아(Content에 `WBP_Minimap` 없음, C++ 참조 0) 한 번도 인스턴스화되지 않았다 — 즉 히트맵의 **유일한 소비자가 없었다**.
+> - 그런데 `UCongestionHeatmapSubsystem`은 `UWorldSubsystem`이라 소비자 유무와 무관하게 항상 생성돼, **매 프레임 Tick**(`FTickableGameObject`)하며 **모든 스냅샷을 구독**(에이전트별 0.1초)해 아무도 읽지 않는 `CellCongestionScore`를 계속 갱신했다. 게다가 그 맵은 감쇠만 하고 항목 제거를 하지 않아 방문한 셀이 세션 내내 남았다.
+>
+> 재도입할 경우 이 문서의 이전 리비전(git 히스토리)에 스펙이 그대로 남아있다. 재도입 시엔 **소비 위젯이 실제로 열려 있을 때만 구독/틱하도록** 게이트를 두는 것을 전제로 할 것.
 
 ### `UFactoryDashboardWidget` (UUserWidget) — "관제실" 전체화면, 2차 목표
 - 9단계에서는 미구현. MVP(미니맵)만 우선 구현하고 이 위젯은 후순위로 미룬다(`Docs/14_OpenIssues.md`).
@@ -44,8 +31,8 @@
 - 멤버: `TArray<FVendorOrderDisplay> DisplayedOrders`(`AMSmartFactoryManager::VendorOrderDisplays`의 로컬 사본, `BP_OnOrdersUpdated`로 갱신 시점을 통지)
 - 함수
   - `void BindToManager(AMSmartFactoryManager* Manager)` (`OnVendorOrdersUpdated` 델리게이트 구독 시작 + 즉시 1회 갱신. `NativeTick` 폴링이 아니라 델리게이트 푸시 방식 — `VendorOrderDisplays`는 `ReplicatedUsing`이라 변경 시점에만 갱신하면 충분하다)
-  - `void BindToKiosk(AFactoryKioskTerminal* Kiosk)` (`AcceptOrder`/`SubmitInboundOrder`가 호출하는 `Server_SubmitKioskOrder`의 거리 체크(`KioskInteractRadius`)를 통과하려면 로컬 플레이어가 실제로 근접한 키오스크가 필요 — 이 위젯을 배치한 곳 근처의 키오스크를 지정해야 한다)
-  - `void AcceptOrder(FGuid OrderID)` (`BlueprintCallable` — 외부업체 주문 수락 버튼이 호출. `EOrderRequestType::OutboundApproval` + `TargetOrderID`로 기존 `Server_SubmitKioskOrder` RPC를 그대로 태운다)
+  - `void BindToKiosk(AFactoryKioskTerminal* Kiosk)` (`AcceptOrder`/`SubmitInboundOrder`가 호출하는 `SubmitKioskOrder`의 거리 체크(`KioskInteractRadius`)를 통과하려면 로컬 플레이어가 실제로 근접한 키오스크가 필요 — 이 위젯을 배치한 곳 근처의 키오스크를 지정해야 한다)
+  - `void AcceptOrder(FGuid OrderID)` (`BlueprintCallable` — 외부업체 주문 수락 버튼이 호출. `EOrderRequestType::OutboundApproval` + `TargetOrderID`로 기존 `SubmitKioskOrder` RPC를 그대로 태운다)
   - `void SubmitInboundOrder(int32 QuantityA, int32 QuantityB, int32 QuantityC)` (`BlueprintCallable` — 인바운드 주문 패널의 "주문하기" 버튼이 호출. `EOrderRequestType::InboundBatch`로 A/B/C를 한 번에 제출한다. 쿨다운(`ReorderCooldownSeconds`) 체크는 전부 서버측 `UInventoryOrderSubsystem::TryPlaceBatchOrder`가 합산 1회로 처리하므로 위젯/클라이언트 쪽 사전 검증은 없다 — 실패해도 서버 로그만 남고 조용히 무시된다. 자금 체크는 2026-07-24 정산 시스템 삭제로 없어짐)
   - `void BP_OnOrdersUpdated()` (`BlueprintImplementableEvent` — 실제 행 다시 그리기는 BP 서브클래스가 구현, C++ 쪽은 데이터+통지만 제공)
 - 각 업체 한 줄: 이름 + A/B/C 수량(`bAvailable==false`면 0/0/0으로 표시 — `RequestedQuantities` 원본은 안 지움) + 수락 버튼(BP에서 `AcceptOrder(OrderID)` 바인딩).
@@ -62,7 +49,7 @@
 
 - 열려있는 동안 `SetInputMode(FInputModeGameAndUI)` + `SetShowMouseCursor(true)`로 마우스 커서를 보이게 하고, 추가로 `PlayerController::SetIgnoreMoveInput(true)`/`SetIgnoreLookInput(true)`와 (`AFactoryNPCHuman`의 경우) `OnMoveTriggered`/`OnLookTriggered` 자체의 `ActiveKioskWidget` 조기 반환 가드로 캐릭터 이동/시야 회전을 완전히 막는다 — 마우스만 자유롭게 움직여 버튼을 누를 수 있어야 한다는 요구사항(2026-07-22) 반영. `AFactorySpectatorPawn`의 자유비행 이동은 레거시 축 입력 기반이라(Enhanced Input 매핑 컨텍스트와 무관) `SetIgnoreMoveInput`/`SetIgnoreLookInput`가 이를 막아주는지는 실기 확인 필요(`Docs/14_OpenIssues.md`).
 - 좌클릭을 다시 누르면(위젯이 열려있는 동안은 어떤 대상을 보고 있든 무조건) 토글로 닫으며 입력모드/이동잠금을 원복한다. UMG 버튼 클릭은 `FInputModeGameAndUI`가 UI에 먼저 우선순위를 줘 좌클릭 액션까지 전달되지 않으므로 버튼을 눌러도 위젯이 닫히지 않는다 — 버튼이 없는 영역(또는 키오스크 방향 자체)을 클릭해야 닫힌다.
-- 사거리 재검증(`KioskInteractRadius`) 개념은 삭제했다(2026-07-22, 사용자 지시) — 위젯을 여는 시점의 사거리(`AFactorySpectatorPawn::InteractTraceDistance`/`AFactoryNPCHuman::KioskInteractTraceDistance`, 둘 다 EditAnywhere)만이 유일한 게이트다. `Server_SubmitKioskOrder`는 더 이상 거리를 재검증하지 않는다.
+- 사거리 재검증(`KioskInteractRadius`) 개념은 삭제했다(2026-07-22, 사용자 지시) — 위젯을 여는 시점의 사거리(`AFactorySpectatorPawn::InteractTraceDistance`/`AFactoryNPCHuman::KioskInteractTraceDistance`, 둘 다 EditAnywhere)만이 유일한 게이트다. `SubmitKioskOrder`는 더 이상 거리를 재검증하지 않는다.
 - NPC 빙의/해제 등으로 폰이 `UnPossessed`될 때도 안전하게 닫는다(입력모드/이동잠금 복구 포함).
 
 **남은 건 `KioskWidgetClass`에 할당할 실제 WBP 제작(UMG 디자인)과, 각 버튼의 텍스트 자식 위젯 Visibility를 `Not Hit-Testable`(구 명칭 Hit Test Invisible)로 설정하는 것뿐** — 그 전까지는 상호작용해도 빈 클래스라 아무 일도 안 일어난다.

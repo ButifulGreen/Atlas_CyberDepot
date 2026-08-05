@@ -34,6 +34,8 @@
 
 ### `FTaskLifecycleEvent` (USTRUCT)
 태스크/거점 배정 단위의 시작~종료 흐름을 추적하기 위한 경량 이벤트. `FAnomalyEvent`와 별도 구조체로 둔다(의미가 다른 데이터를 하나의 스키마에 억지로 우겨넣지 않기 위함 — §0 "게임플레이 로직과 데이터 출력 분리" 원칙과 정합).
+
+> **소비자 연결(2026-07-30, 사용자 지시)**: v1.0.0 정리 분석에서 이 채널이 **발행 5곳 / 구독 0곳**이라는 게 드러났다 — 배정·픽업·완료라는 이산적 결정 시점이 어디에도 기록되지 않고 매번 버려지고 있었다. `UTrainingDataRecorderSubsystem`이 이 채널을 구독해 AI 학습 데이터에 싣는다(`Docs/10_Benchmark_Replay.md` 참고). 별도 스트림을 새로 만들지 않고 `FTrainingLogEntry` 스키마에 합류시켰다 — 소비자가 한 가지 레코드 형태만 파싱하면 되고, 이벤트 시점의 에이전트 전체 상태(위치/상태/소지품/누적작업수)가 같은 줄에 함께 실려 별도 조인이 필요 없다.
 - `uint8 SchemaVersion = 1`
 - `FDateTime Timestamp`
 - `FGuid EventID`
@@ -74,8 +76,8 @@ AI 학습용 데이터 전용 — `FStateSnapshot`과 소비자·보존 정책�
 상태 변화 시점과 이동 목적지가 결정되는 시점에만 이벤트 기반으로 발행하며(시간 기준 주기 폴링이 아님 —
 이산적 결정에 폴링을 적용하면 짧게 있다 사라진 상태를 놓칠 수 있음), `UTrainingDataRecorderSubsystem`이
 구독해 매 항목을 즉시 파일에 실시간 기록한다.
-- `uint8 SchemaVersion = 2` (2026-07-23 — 아래 6개 필드 추가로 1→2 상향. 이전 버전 기록 파일엔 이 필드들이
-  아예 없다)
+- `uint8 SchemaVersion = 3` (2026-07-23 — 아래 6개 필드 추가로 1→2 상향. 2026-07-30 — 태스크 생명주기
+  필드 3개 추가로 2→3 상향. 이전 버전 기록 파일엔 각 필드가 아예 없다)
 - `FDateTime Timestamp`
 - `float ElapsedSinceLastEntrySeconds = -1.f` (이 액터의 직전 학습 로그 기록 이후 경과 시간. 기록기가
   기록 시점에 채운다. 최초 기록이면 -1)
@@ -104,9 +106,18 @@ AI 학습용 데이터 전용 — `FStateSnapshot`과 소비자·보존 정책�
   필드는 정확하지 않을 수 있다** — 서버 인스턴스가 발행한 학습 로그 파일을 신뢰할 것. 나머지 신규
   필드(`bIsCarryingItem`/`CarriedItemType`/`RepairProgress`/`bIsPlayerControlled`)의 원본 필드는 이미
   리플리케이트돼 있어 클라이언트에서도 정확하다.
+- `bool bIsTaskLifecycleEvent` + `ETaskLifecycleEventType TaskEventType` + `FGuid TaskOrAssignmentID`
+  (신규, 2026-07-30 — 사용자 지시). `false`면 기존과 동일한 "상태 변화/이동 결정" 항목이고, `true`면
+  `FTaskLifecycleEvent`에서 유래한 배정/픽업/완료 항목이다(위 `FTaskLifecycleEvent` 소비자 연결 참고).
+  `TaskOrAssignmentID`는 위 `CurrentAssignmentID`(이벤트 시점에 에이전트가 실제로 들고 있는 배정)와
+  **일부러 분리했다** — `Completed`는 배정이 정리되는 순간에 발행돼 둘이 어긋날 수 있고, 그 어긋남
+  자체가 "무엇이 끝났고 무엇으로 넘어갔는지"를 나타내는 유의미한 신호다.
 - `AFactoryAgentBase::EmitTrainingLogEntry`/`EmitMovementTrainingLog`가 발행 — `OnRep_CurrentState`(상태
   변화 즉시)와 `AIController->RequestMoveWithFilter`를 호출하는 6개 지점(`TryRequestWaypointRoute`,
   `TryHandleWaypointRouteArrival`, `RetryNextHopReservation`, `RecheckWaitboundClearance`) 각각에서 호출한다.
+  생명주기 항목만은 예외로 기록기(`UTrainingDataRecorderSubsystem::OnTaskLifecycleReceived`)가 직접 만든다 —
+  이벤트에 실린 `ActorID`로 해당 에이전트를 찾아 `AFactoryAgentBase::BuildTrainingLogEntry()`(이를 위해
+  public으로 노출)로 전체 상태를 채운 뒤 생명주기 필드를 얹는다.
 
 > (2026-07-24, 죽은 코드 정리) `FAnomalyCodeDefinition`(FTableRowBase, Code/DisplayName/ManualDescription/
 > DefaultSeverity)은 삭제됨 — 소비 코드(FindRow 등)도, 연결된 DataTable 에셋도 전무했고, 의도했을 법한

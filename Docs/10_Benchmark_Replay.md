@@ -82,6 +82,12 @@
   - `void StopRecording()`
   - `void OnSnapshotReceived(const FStateSnapshot& Snapshot)`
 
+> **성능 수정(2026-07-30, v1.0.0 정리)**: `PruneAndRewrite`가 정리 주기(기본 10초)마다 **보존 기간 내 전체 항목을 다시 JSON으로 직렬화**하고 파일을 통째로 덮어쓰고 있었다. 보존 기간(기본 600초) × 이동 중인 에이전트 수(초당 10건/대)만큼 쌓인 항목을 매번 전량 재직렬화하는 셈이라, 세션이 길어질수록 정리 틱마다 히치가 커지는 구조였다. 두 가지를 고쳤다:
+> - `RecentEntries`가 `FStateSnapshot` 대신 `{FDateTime Timestamp, FString Json}`(private `FRecordedLine`)을 보관한다 — append 시점에 이미 만든 문자열을 재작성에 그대로 재사용해 **재직렬화가 통째로 사라졌다**. 파일에 쓰이는 바이트는 이전과 완전히 동일하므로 `UReplayPlaybackSubsystem`의 JSON Lines 파싱 계약(한 줄에 압축 JSON 하나, 시간순, UTF-8)은 그대로 유지된다.
+> - 걷어낼 항목이 하나도 없으면(보존 기간이 아직 안 찼거나 그 사이 새 항목만 들어온 경우) 재작성 자체를 건너뛴다 — 예전엔 지울 게 없어도 무조건 전체를 다시 썼다.
+>
+> 항목당 JSON 문자열을 들고 있게 되어 메모리는 소폭 늘지만(구조체만 들 때 대비), CPU 비용이 지배적이라 의도적으로 택한 트레이드오프다.
+
 ### `UTrainingDataRecorderSubsystem` (UWorldSubsystem)
 > AI 학습용 데이터 전용 실시간 기록기. `UReplayRecorderSubsystem`과 소비자·보존 정책이 달라(전자는 리플레이
 > 재생용 블랙박스로 오래된 기록을 폐기, 후자는 계속 누적 보존 — 폐기 로직 없음) 분리했다 —
@@ -95,8 +101,17 @@
 - 함수
   - `void StartRecording(const FString& FilePath)`
   - `void StopRecording()`
-  - `void OnTrainingLogReceived(const FTrainingLogEntry& Entry)` (`ElapsedSinceLastEntrySeconds`를 액터별
-    직전 기록 시각과 비교해 채운 뒤 즉시 파일에 기록)
+  - `void OnTrainingLogReceived(const FTrainingLogEntry& Entry)` (아래 `WriteEntry`로 위임)
+  - `void OnTaskLifecycleReceived(const FTaskLifecycleEvent& Event)` (**2026-07-30 신규, 사용자 지시** —
+    구독자가 없어 버려지던 `FTaskLifecycleEvent` 채널을 학습 데이터에 합류시킨다. 이벤트에는
+    `ActorID`/`ActorType`/`ItemType`밖에 없어 그대로 쓰면 위치·상태·누적작업수가 전부 기본값인 반쪽짜리
+    레코드가 되므로, `UOutboundDispatchSubsystem`의 에이전트 레지스트리에서 같은 `AgentID`를 찾아
+    `AFactoryAgentBase::BuildTrainingLogEntry()`로 그 시점의 전체 상태를 채운 뒤 생명주기 필드
+    (`bIsTaskLifecycleEvent`/`TaskEventType`/`TaskOrAssignmentID`)를 얹는다. `Timestamp`는
+    `BuildTrainingLogEntry`가 채운 "지금"이 아니라 **이벤트 발행 시각**으로 덮어쓴다 — 순서 재구성의 기준이라서.
+    에이전트를 못 찾으면 경고 로그를 남기고 이벤트 정보만으로 최소한 기록한다)
+  - `void WriteEntry(FTrainingLogEntry Entry)` (private, 2026-07-30 — `ElapsedSinceLastEntrySeconds`를
+    액터별 직전 기록 시각과 비교해 채운 뒤 즉시 파일에 기록. 위 두 수신 경로의 공용 구현)
 
 ### `UReplayPlaybackSubsystem` (UWorldSubsystem)
 - 멤버: `TArray<FStateSnapshot> LoadedFrames`, `int32 CurrentFrameIndex`, `float PlaybackSpeed = 1.f`

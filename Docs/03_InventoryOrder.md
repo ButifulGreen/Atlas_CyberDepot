@@ -7,7 +7,7 @@
   - `FDateTime LastOrderTimestamp`(private, 런타임 상태 — 쿨다운 기준값 `ReorderCooldownSeconds`는 아래 이유로 `AMSmartFactoryManager`로 이전됨)
   - `TMap<EItemType, int32> PendingInboundQuantities`(버그 수정, 대기열 신설 — Quantity>1 주문 중 입고 트레이가 점유돼 즉시 못 올린 나머지 수량을 품목별로 누적)
 - 함수
-  - `bool TryPlaceBatchOrder(int32 QuantityA, int32 QuantityB, int32 QuantityC)` (`EOrderRequestType::InboundBatch` — `UVendorOrderListWidget`의 인바운드 주문 패널 전용, 8단계에서 전용 플레이어 개념이 없어져 `AFactoryPlayerController::Server_SubmitKioskOrder` 경유로 누구나 호출 가능. A/B/C 수량을 한 번에 제출해 쿨다운 체크를 합산 1회만 수행한다(품목별로 개별 호출하면 첫 성공이 쿨다운 타임스탬프를 즉시 갱신해 나머지가 곧바로 쿨다운에 걸려 실패하는 문제가 있어 이렇게 설계). 쿨다운(`AMSmartFactoryManager::ReorderCooldownSeconds`) 체크 1회를 먼저 통과시킨 뒤, 유효한(수량>0이고 재고 잠금 안 걸린) 품목만 `PendingInboundQuantities`에 반영한다. 셋 다 무효면(수량 0 이하이거나 전부 잠김) 쿨다운 갱신 없이 실패. **(2026-07-24) 자금 체크/차감 로직은 삭제됨** — 멀티플레이가 아닌 AI 학습 데이터 시뮬레이터로 목적 재정의된 이후 정산 시스템 자체가 불필요하다는 판단(사용자 지시, `Docs/14_OpenIssues.md` 참고). **(2026-07-25) 단일 품목 경로였던 `TryPlaceOrder`/`EOrderRequestType::Inbound`는 실물 키오스크/MQTT 경로 전용이었는데, 그 경로 자체가 폐기되며 함께 삭제됨** — 이제 인바운드 주문은 이 배치 함수 하나뿐)
+  - `bool TryPlaceBatchOrder(int32 QuantityA, int32 QuantityB, int32 QuantityC)` (`EOrderRequestType::InboundBatch` — `UVendorOrderListWidget`의 인바운드 주문 패널 전용, 8단계에서 전용 플레이어 개념이 없어져 `AFactoryPlayerController::SubmitKioskOrder` 경유로 누구나 호출 가능. A/B/C 수량을 한 번에 제출해 쿨다운 체크를 합산 1회만 수행한다(품목별로 개별 호출하면 첫 성공이 쿨다운 타임스탬프를 즉시 갱신해 나머지가 곧바로 쿨다운에 걸려 실패하는 문제가 있어 이렇게 설계). 쿨다운(`AMSmartFactoryManager::ReorderCooldownSeconds`) 체크 1회를 먼저 통과시킨 뒤, 유효한(수량>0이고 재고 잠금 안 걸린) 품목만 `PendingInboundQuantities`에 반영한다. 셋 다 무효면(수량 0 이하이거나 전부 잠김) 쿨다운 갱신 없이 실패. **(2026-07-24) 자금 체크/차감 로직은 삭제됨** — 멀티플레이가 아닌 AI 학습 데이터 시뮬레이터로 목적 재정의된 이후 정산 시스템 자체가 불필요하다는 판단(사용자 지시, `Docs/14_OpenIssues.md` 참고). **(2026-07-25) 단일 품목 경로였던 `TryPlaceOrder`/`EOrderRequestType::Inbound`는 실물 키오스크/MQTT 경로 전용이었는데, 그 경로 자체가 폐기되며 함께 삭제됨** — 이제 인바운드 주문은 이 배치 함수 하나뿐)
   - `bool TryPlaceItemOnInboundTray(UWorld*, EItemType) -> bool`(private — 5단계 후속, `DebugForcePlaceOrder`/`TryDrainInboundBacklog` 공용. `AHorizontalTray::BoundItemType`이 일치하는 Inbound 트레이가 비어있으면 `ALogisticsItemSpawner::TryAcquireItem`으로 풀에서 물품을 꺼내 `OnItemSpawnedAtStart` 호출 후 true. 점유 중이면 아무것도 안 하고 false. 물품을 실제로 올린 직후, 같은 `ItemType`의 선반을 찾아 `UOutboundDispatchSubsystem::EnqueueInboundWork(ItemType, Tray, Shelf)`를 호출해 트레이→선반 이동 작업(아틀라스 배정 2건 + 배송로봇 트립 1건)을 생성한다 — `07_TaskAssignment.md` 참고)
   - `void TryDrainInboundBacklog(UWorld*, EItemType)`(private, 버그 수정·대기열 신설 — `PendingInboundQuantities`에 이 품목의 대기가 있으면 `TryPlaceItemOnInboundTray` 1회 시도, 성공 시 카운트 차감)
   - `void OnInboundTrayCleared(EItemType ItemType)`(버그 수정, 대기열 신설 — `AFactoryAtlasRobot::TransferItem`이 Inbound 트레이에서 물품을 집어가 트레이가 빈 직후 호출해 `TryDrainInboundBacklog`로 이어받는다. 이전엔 Quantity>1의 나머지가 아예 소실되지 않고 유령처럼 "유효 처리됐지만 안 올라간" 상태로 남았음)
@@ -29,17 +29,16 @@
 - 멤버: `TArray<FDeliveryOrder> ActiveOrders`, `float OrderRefreshIntervalSeconds`
   - `TArray<FTimerHandle> VendorTimers`(private — 업체별 독립 타이머, `AMSmartFactoryManager::VendorNames`와 인덱스로 매칭. `VendorNames`/`MinOrderIntervalSeconds`/`MaxOrderIntervalSeconds`/`MinQuantityPerItem`/`MaxQuantityPerItem`은 위 구조 변경으로 `AMSmartFactoryManager`로 이전됨)
 - 함수
-  - `void RefreshOrderList()`
-  - `bool TryPlaceTestOrder(EItemType ItemType, int32 Quantity)` (Docs에 없는 구현값 — 6단계 사이클 테스트용, `BlueprintCallable`. `RefreshOrderList`가 아직 신규 주문을 생성하지 않아(품목/수량 랜덤화 규칙 미정, 후속 밸런싱 단계) 지정한 품목/수량으로 `FDeliveryOrder`를 즉석 생성해 `ActiveOrders`에 추가한 뒤 바로 `TryAcceptOrder`까지 호출한다)
+  - ~~`void RefreshOrderList()`~~ **(2026-07-30 삭제, v1.0.0 정리)** — 업체별 랜덤 타이머(`GenerateRandomVendorOrder`) 도입 이후 이 함수를 호출하는 곳이 C++/BP 어디에도 없어, 주문 만료 판정이 실제로는 한 번도 수행되지 않았다. 함께 사문화돼 있던 `OnOrderExpired`/`FOnDeliveryResult`/`EOrderStatus::Expired`도 같이 삭제.
+  - `bool TryPlaceTestOrder(EItemType ItemType, int32 Quantity)` (Docs에 없는 구현값 — 6단계 사이클 테스트용, `BlueprintCallable`. 지정한 품목/수량으로 `FDeliveryOrder`를 즉석 생성해 `ActiveOrders`에 추가한 뒤 바로 `TryAcceptOrder`까지 호출한다. **v1.0.0 정리(2026-07-30) 시점에도 레벨 블루프린트가 실제로 호출 중이라 유지** — C++만 grep하면 호출부가 없어 보이지만 `Content/Atlas_CyberDepot.umap`이 참조한다)
   - `bool TryAcceptOrder(const FGuid& OrderID)` — 수락하면 `Status=Accepted` + `StopVendorTimer`(이 업체는 완료/취소될 때까지 새 랜덤 주문 생성 안 함) 후 **항상 즉시** `DispatchOrder`(`UOutboundDispatchSubsystem::DecomposeOrder` 호출)로 로봇 배차를 시작한다. `BroadcastVendorOrderDisplays` 갱신
   - `bool TryCancelOrder(const FGuid& OrderID)` (8단계 — `Status == Accepted`이고 `UOutboundDispatchSubsystem::TryCancelAssignmentsForOrder`가 성공(아직 로봇 미배정)할 때만 `Status`를 `Cancelled`로 전환 + `RestartVendorTimer`로 그 업체를 다시 풀어줌)
-  - `void OnOrderExpired(const FGuid& OrderID)`
-  - `void MarkOrderCompleted(const FGuid& OrderID)` (버그 수정(사용자 지시, 2026-07-24) 신규 — `UOutboundDispatchSubsystem`이 이 주문에서 파생된 작업을 전부 끝내면 호출. `Status==Accepted`일 때만 처리: `OnDeliveryResult.Broadcast(true)` → `ActiveOrders`에서 완전히 삭제(더 이상 `Completed` 상태로 목록에 남지 않음) → `RestartVendorTimer`로 그 업체 타이머 재가동)
+  - `void MarkOrderCompleted(const FGuid& OrderID)` (버그 수정(사용자 지시, 2026-07-24) 신규 — `UOutboundDispatchSubsystem`이 이 주문에서 파생된 작업을 전부 끝내면 호출. `Status==Accepted`일 때만 처리: `ActiveOrders`에서 완전히 삭제(더 이상 `Completed` 상태로 목록에 남지 않음) → `RestartVendorTimer`로 그 업체 타이머 재가동)
   - `void GenerateRandomVendorOrder(int32 VendorIndex)` / `void ScheduleNextVendorOrder(int32 VendorIndex)`(Docs 이탈, 승인됨, private — 타이머 만료 시 A/B/C 랜덤 수량으로 그 업체의 `FDeliveryOrder`를 새로 생성해 교체, 표시 사본 갱신 후 다음 랜덤 간격으로 재예약. `OnWorldBeginPlay`가 업체마다 최초 1회 예약. `TryAcceptOrder`가 수락 즉시 해당 업체 타이머를 멈추므로 이 함수가 `Status==Accepted`인 업체에 대해 불릴 일은 정상 경로에선 없지만, 방어적으로 `Existing->Status == Accepted`면 스킵하는 가드는 유지)
   - `void BroadcastVendorOrderDisplays()`(private — `AMSmartFactoryManager::UpdateVendorOrderDisplays(ActiveOrders)` 호출)
   - `int32 FindVendorIndex(FName VendorName) const` / `void StopVendorTimer(FName VendorName)` / `void RestartVendorTimer(FName VendorName)`(private, 2026-07-24 신규 — `VendorName`으로 `AMSmartFactoryManager::VendorNames`에서 인덱스를 찾아 그 업체의 `VendorTimers` 항목을 멈추거나 `ScheduleNextVendorOrder`로 재예약)
   - `void DispatchOrder(FDeliveryOrder& Order)`(private, 2026-07-24 신규 — `DecomposeOrder` 호출+로그를 감싼 헬퍼)
-  - `FOnDeliveryResult OnDeliveryResult`
+  - ~~`FOnDeliveryResult OnDeliveryResult`~~ **(2026-07-30 삭제, v1.0.0 정리)** — 브로드캐스트만 2곳에서 하고 구독자가 하나도 없었다.
 
 ### `FDeliveryOrder` (USTRUCT)
 - `FGuid OrderID`, `TMap<EItemType, int32> RequestedQuantities`, `FDateTime Deadline`, `EOrderStatus Status`
@@ -50,7 +49,8 @@
 - `FName VendorName`, `FGuid OrderID`, `int32 QtyA/QtyB/QtyC`, `bool bAvailable`(`Status == Available`일 때만 true — false면 UI가 0/0/0으로 그린다. `RequestedQuantities` 원본은 수락 후에도 안 지워짐). (2026-07-24) 이 값이 곧 "그 업체가 지금 주문 처리 중"인지도 함께 나타낸다 — BP는 `bAvailable==false`일 때 수락 버튼 텍스트를 "주문처리중"으로 바꾸고 비활성화하면 된다(`Docs/09_Visualization.md` 참고, 별도 큐 UI 불필요)
 
 ### `EOrderStatus` (enum)
-- `Available`, `Accepted`, `Completed`, `Expired`, `Cancelled`(8단계 추가 — 예약됐지만 아직 로봇 미배정 상태에서 취소된 주문)
+- `Available`, `Accepted`, `Completed`, `Cancelled`(8단계 추가 — 예약됐지만 아직 로봇 미배정 상태에서 취소된 주문)
+- ~~`Expired`~~ **(2026-07-30 삭제, v1.0.0 정리)** — 이 값으로 전환하던 유일한 경로가 `RefreshOrderList()`였는데 그 함수가 호출되지 않아, 실제로는 어떤 주문도 이 상태가 된 적이 없다. `FDeliveryOrder::Deadline`도 이제 `TryPlaceTestOrder`가 채우기만 하고 읽는 곳이 없다(필드 자체는 유지 — 차량 연계 등 후속 기능에서 다시 쓸 여지가 있어서).
 
 ### `AMSmartFactoryManager` (AGameStateBase)
 > (2026-07-24) `ReputationScore`/`AdjustReputation`에 이어 `SharedFunds`/`TryAdjustFunds`/`GetUnitPrice`/`GetSellPrice`/`ItemPriceTable`(및 `FItemTypeDefinition::UnitPrice`/`SellPrice` 행 필드)도 전부 삭제됨 — "AI 학습 데이터 시뮬레이터"로 목적 재정의(`Docs/14_OpenIssues.md` 참고)된 이후 멀티플레이 경제 시스템(평판·정산) 자체가 프로젝트 목적과 무관해져 사용자 지시로 제거. `TryPlaceBatchOrder`/`TryAcceptOrder`는 이제 자금 체크/차감·수익 지급 없이 쿨다운/재고 잠금 통과 여부만으로 성공/실패를 정한다.

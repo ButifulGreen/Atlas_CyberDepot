@@ -5,7 +5,7 @@
 ### `ERepairType` (enum)
 - `QuickCheck` (대기 공간에서만, 짧은 소요시간; 패시브 RestDecay를 NPC/플레이어가 가속하는 옵션으로 병용), `FullRepair` (Broken 상태, 위치 무관 즉시 수행)
 
-> **NPC 배정 원칙**: 고장 로봇 1대당 AI NPC 1명만 배정한다. 고장 로봇 수보다 가용 NPC가 많아도 AI NPC끼리 같은 로봇을 협력 정비하지 않는다. 단, 플레이어가 NPC에 빙의(`Server_JoinRepair`)하여 AI NPC가 이미 정비 중인 로봇에 합류하는 것은 가능하다(`URepairProgressComponent::ActiveRepairers`에 빙의 NPC와 AI NPC가 동시에 등록될 수 있음). NPC 인원은 3명 고정.
+> **NPC 배정 원칙**: 고장 로봇 1대당 AI NPC 1명만 배정한다. 고장 로봇 수보다 가용 NPC가 많아도 AI NPC끼리 같은 로봇을 협력 정비하지 않는다. 단, 플레이어가 NPC에 빙의(`JoinRepair`)하여 AI NPC가 이미 정비 중인 로봇에 합류하는 것은 가능하다(`URepairProgressComponent::ActiveRepairers`에 빙의 NPC와 AI NPC가 동시에 등록될 수 있음). NPC 인원은 3명 고정.
 
 ### `URepairProgressComponent` (UActorComponent, Atlas/TransportRobot에 부착)
 - 멤버
@@ -15,8 +15,8 @@
   - `float FullRepairDurationSeconds`
   - `TArray<TWeakObjectPtr<AFactoryAgentBase>> ActiveRepairers` (플레이어 빙의 NPC + AI NPC 동일하게 취급; 유효한 참조만 카운트)
 - 함수
-  - `void Server_JoinRepair(AFactoryAgentBase* Repairer)`
-  - `void Server_LeaveRepair(AFactoryAgentBase* Repairer)`
+  - `void JoinRepair(AFactoryAgentBase* Repairer)` / `void LeaveRepair(AFactoryAgentBase* Repairer)` (**2026-07-30 리네임, v1.0.0 정리** — 원래 `Server_` 접두사였으나 RPC는 2026-07-24에 이미 평범한 함수로 전환됐고 접두사만 남아 "서버에서만 도는 RPC"라는 잘못된 신호를 계속 보냈다. 두 함수 모두 목록을 바꾼 직후 `UpdateTickEnabledForRepairers()`를 호출한다)
+  - `void UpdateTickEnabledForRepairers()` (private, **2026-07-30 신규, v1.0.0 정리** — 정비자가 한 명이라도 있을 때만 `SetComponentTickEnabled(true)`. 예전엔 모든 아틀라스/배송로봇에 붙은 이 컴포넌트가 세션 내내 매 프레임 틱하면서 대부분의 시간을 "정비자 0명"으로 즉시 return만 했다. 생성자에서 `bStartWithTickEnabled = false`로 시작해 `JoinRepair`에서 켜고, `LeaveRepair`/`OnRepairCompleted`에서 끈다)
   - `void TickRepairProgress(float DeltaTime)` (진행 속도 = `BaseRepairRate * 유효 ActiveRepairers.Num()`; `ActiveRepairers`가 0명이 되어도 `RepairProgress`는 그대로 보존되고 진행 속도만 0이 된다 — NPC가 배치 정비 도중 다른 임무로 이탈해도 진행 상황은 유실되지 않음)
   - `void OnRepairCompleted()` (`OperationCount` 리셋, Broken/bMaintenanceDue 상태 해제, `FAnomalyEvent` 발행, `AMSmartFactoryManager::OnRepairCompleted` 호출. 버그 수정 — 정비자 목록을 통보 없이 비우면 AI NPC가 `UnderRepair`에 영구히 멈춰 `FindNearestAvailableNPC` 후보에서 계속 빠지는 문제가 있어, 목록을 비우기 전 AI 제어 중인 NPC 정비자에게 `AFactoryNPCHuman::ReturnToOfficeRoom()`을 자동 호출하도록 함. 단, `AMSmartFactoryManager::TryAssignNextPendingMaintenance`로 대기열에 다른 정비 필요 로봇이 있는지 먼저 확인해 있으면 그쪽에 재배정하고, 없을 때만 사무실로 복귀시킨다. 빙의 중인 플레이어는 AI 재배차 대상에서 제외하고 `AFactoryNPCHuman::OnJoinedRepairCompleted()`로 참여 상태만 정리한다 — 8단계)
 
