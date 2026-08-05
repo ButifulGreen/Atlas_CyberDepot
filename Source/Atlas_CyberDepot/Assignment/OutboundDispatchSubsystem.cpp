@@ -29,6 +29,42 @@ void UOutboundDispatchSubsystem::RunDeferredWorldBeginPlaySetup()
 	TryDispatchIdleAgents();
 }
 
+void UOutboundDispatchSubsystem::RegisterAgent(AFactoryAgentBase* Agent)
+{
+	if (!Agent)
+	{
+		return;
+	}
+
+	RegisteredAgents.AddUnique(Agent);
+	if (AFactoryAtlasRobot* Atlas = Cast<AFactoryAtlasRobot>(Agent))
+	{
+		RegisteredAtlasRobots.AddUnique(Atlas);
+	}
+	else if (AFactoryTransportRobot* Robot = Cast<AFactoryTransportRobot>(Agent))
+	{
+		RegisteredTransportRobots.AddUnique(Robot);
+	}
+}
+
+void UOutboundDispatchSubsystem::UnregisterAgent(AFactoryAgentBase* Agent)
+{
+	if (!Agent)
+	{
+		return;
+	}
+
+	RegisteredAgents.Remove(Agent);
+	if (AFactoryAtlasRobot* Atlas = Cast<AFactoryAtlasRobot>(Agent))
+	{
+		RegisteredAtlasRobots.Remove(Atlas);
+	}
+	else if (AFactoryTransportRobot* Robot = Cast<AFactoryTransportRobot>(Agent))
+	{
+		RegisteredTransportRobots.Remove(Robot);
+	}
+}
+
 void UOutboundDispatchSubsystem::AssignHomeIdleZoneSlots()
 {
 	UWorld* World = GetWorld();
@@ -43,18 +79,13 @@ void UOutboundDispatchSubsystem::AssignHomeIdleZoneSlots()
 		FVector Location = FVector::ZeroVector;
 	};
 
-	TArray<AActor*> FoundAgents;
-	UGameplayStatics::GetAllActorsOfClass(World, AFactoryAgentBase::StaticClass(), FoundAgents);
-
 	TArray<FAgentEntry> Agents;
-	for (AActor* Actor : FoundAgents)
+	for (const TWeakObjectPtr<AFactoryAgentBase>& AgentPtr : RegisteredAgents)
 	{
-		if (AFactoryAgentBase* Agent = Cast<AFactoryAgentBase>(Actor))
+		AFactoryAgentBase* Agent = AgentPtr.Get();
+		if (Agent && (Agent->AgentType == EActorType::AtlasRobot || Agent->AgentType == EActorType::TransportRobot))
 		{
-			if (Agent->AgentType == EActorType::AtlasRobot || Agent->AgentType == EActorType::TransportRobot)
-			{
-				Agents.Add({ Agent, Agent->GetActorLocation() });
-			}
+			Agents.Add({ Agent, Agent->GetActorLocation() });
 		}
 	}
 
@@ -283,11 +314,12 @@ void UOutboundDispatchSubsystem::TryDispatchIdleAgents()
 		return;
 	}
 
-	TArray<AActor*> FoundAtlases;
-	UGameplayStatics::GetAllActorsOfClass(World, AFactoryAtlasRobot::StaticClass(), FoundAtlases);
-	for (AActor* Actor : FoundAtlases)
+	// 성능 수정(v1.0.0 정리) — 이 스윕은 배정/완료/도착 등 여러 지점에서 자주 호출된다. 매번 월드 전체를
+	// 두 번 스캔하는 대신 등록된 로봇 목록을 순회한다. 배정 도중 목록이 바뀌지는 않지만(등록/해제는
+	// BeginPlay/EndPlay 뿐), 순회 중 안전을 위해 약참조 유효성은 매번 확인한다.
+	for (const TWeakObjectPtr<AFactoryAtlasRobot>& AtlasPtr : RegisteredAtlasRobots)
 	{
-		AFactoryAtlasRobot* Atlas = Cast<AFactoryAtlasRobot>(Actor);
+		AFactoryAtlasRobot* Atlas = AtlasPtr.Get();
 		if (Atlas && Atlas->CurrentState == EAgentState::Idle)
 		{
 			FStationAssignment Assignment;
@@ -299,11 +331,9 @@ void UOutboundDispatchSubsystem::TryDispatchIdleAgents()
 		}
 	}
 
-	TArray<AActor*> FoundRobots;
-	UGameplayStatics::GetAllActorsOfClass(World, AFactoryTransportRobot::StaticClass(), FoundRobots);
-	for (AActor* Actor : FoundRobots)
+	for (const TWeakObjectPtr<AFactoryTransportRobot>& RobotPtr : RegisteredTransportRobots)
 	{
-		AFactoryTransportRobot* Robot = Cast<AFactoryTransportRobot>(Actor);
+		AFactoryTransportRobot* Robot = RobotPtr.Get();
 		if (Robot && Robot->CurrentState == EAgentState::Idle)
 		{
 			FTransportTask Task;

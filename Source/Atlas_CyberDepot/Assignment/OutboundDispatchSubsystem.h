@@ -64,6 +64,18 @@ public:
 	AStorageShelf* FindShelfForItemType(EItemType ItemType) const;
 	AHorizontalTray* FindTrayForItemType(EItemType ItemType, ETrayDirection Direction) const;
 
+	// 성능 수정(v1.0.0 정리) — 예전엔 로봇을 찾을 때마다 UGameplayStatics::GetAllActorsOfClass로 월드 전체
+	// 액터를 순회하고 TArray를 새로 할당했다. 그런데 그 호출들이 전부 초 단위 반복 경로에 있었다:
+	// GetCurrentTripPartner()는 안전 트레이스 2종이 에이전트마다 1초마다, CanProceedFromWaitbound()는
+	// Waitbound 재확인이 1초마다, FindWaitingTransportRobot()은 OnWorkingTick이 1초마다 부른다.
+	// AFactoryAgentBase가 BeginPlay/EndPlay에서 스스로 등록/해제하는 이 목록을 대신 순회하면 월드 스캔도
+	// 힙 할당도 없다(로봇 수는 수십 대 규모라 선형 탐색으로 충분).
+	void RegisterAgent(AFactoryAgentBase* Agent);
+	void UnregisterAgent(AFactoryAgentBase* Agent);
+	const TArray<TWeakObjectPtr<AFactoryAtlasRobot>>& GetAtlasRobots() const { return RegisteredAtlasRobots; }
+	const TArray<TWeakObjectPtr<AFactoryTransportRobot>>& GetTransportRobots() const { return RegisteredTransportRobots; }
+	const TArray<TWeakObjectPtr<AFactoryAgentBase>>& GetAllAgents() const { return RegisteredAgents; }
+
 protected:
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
 
@@ -92,4 +104,9 @@ private:
 	// 실제 완료마다 하나씩 줄인다(재큐잉은 새로 세지 않음 — 같은 작업의 재시도일 뿐이므로). 인바운드
 	// 작업(EnqueueInboundWork)은 SourceOrderID가 항상 Invalid라 이 맵에 아예 들어오지 않는다.
 	TMap<FGuid, int32> OutstandingWorkCountByOrderID;
+
+	// RegisterAgent/UnregisterAgent가 관리(위 주석 참고). 파괴된 액터를 조용히 걸러내도록 약참조로 담는다.
+	TArray<TWeakObjectPtr<AFactoryAgentBase>> RegisteredAgents;
+	TArray<TWeakObjectPtr<AFactoryAtlasRobot>> RegisteredAtlasRobots;
+	TArray<TWeakObjectPtr<AFactoryTransportRobot>> RegisteredTransportRobots;
 };

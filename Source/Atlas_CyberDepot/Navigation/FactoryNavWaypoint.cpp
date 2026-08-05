@@ -17,7 +17,11 @@ void AFactoryNavWaypoint::BeginPlay()
 {
 	Super::BeginPlay();
 
-	GetWorldTimerManager().SetTimer(DebugDrawTimerHandle, this, &AFactoryNavWaypoint::DrawDebugVisualization, DebugDrawIntervalSeconds, true);
+	// v1.0.0 정리 — bShowDebugVisualization이 꺼져 있으면 타이머 자체를 걸지 않는다(헤더 주석 참고).
+	if (bShowDebugVisualization)
+	{
+		GetWorldTimerManager().SetTimer(DebugDrawTimerHandle, this, &AFactoryNavWaypoint::DrawDebugVisualization, DebugDrawIntervalSeconds, true);
+	}
 }
 
 bool AFactoryNavWaypoint::TryReserve(AFactoryAgentBase* Agent)

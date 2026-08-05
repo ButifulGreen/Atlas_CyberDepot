@@ -12,12 +12,16 @@
 URepairProgressComponent::URepairProgressComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+	// 성능 수정(v1.0.0 정리) — 예전엔 모든 아틀라스/배송로봇에 붙은 이 컴포넌트가 세션 내내 매 프레임
+	// 틱하면서, 정작 대부분의 시간은 "정비자 0명"으로 곧장 return만 했다. 실제로 정비가 진행되는 동안에만
+	// 틱하도록 JoinRepair에서 켜고 OnRepairCompleted/LeaveRepair에서 끈다.
+	PrimaryComponentTick.bStartWithTickEnabled = false;
 	SetIsReplicatedByDefault(true);
 }
 
-void URepairProgressComponent::BeginPlay()
+void URepairProgressComponent::UpdateTickEnabledForRepairers()
 {
-	Super::BeginPlay();
+	SetComponentTickEnabled(GetValidRepairerCount() > 0);
 }
 
 void URepairProgressComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -42,6 +46,7 @@ void URepairProgressComponent::JoinRepair(AFactoryAgentBase* Repairer)
 	}
 
 	ActiveRepairers.Add(Repairer);
+	UpdateTickEnabledForRepairers();
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s가 %s 정비에 합류 — 진행 시작(참여 인원 %d명)"),
 		*Repairer->GetName(), GetOwner() ? *GetOwner()->GetName() : TEXT("?"), GetValidRepairerCount());
 }
@@ -58,6 +63,7 @@ void URepairProgressComponent::LeaveRepair(AFactoryAgentBase* Repairer)
 		return Entry.Get() == Repairer;
 	});
 
+	UpdateTickEnabledForRepairers();
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s가 %s 정비에서 이탈(잔여 참여 인원 %d명)"),
 		*Repairer->GetName(), GetOwner() ? *GetOwner()->GetName() : TEXT("?"), GetValidRepairerCount());
 }
@@ -143,6 +149,8 @@ void URepairProgressComponent::OnRepairCompleted()
 
 	RepairProgress = 0.f;
 	ActiveRepairers.Reset();
+	// 정비자 목록이 비었으니 다음 JoinRepair까지 틱을 멈춘다.
+	UpdateTickEnabledForRepairers();
 
 	for (const TWeakObjectPtr<AFactoryAgentBase>& RepairerPtr : RepairersSnapshot)
 	{

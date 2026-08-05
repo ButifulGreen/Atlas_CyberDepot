@@ -66,6 +66,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<TObjectPtr<AFactoryNavWaypoint>> ConnectedWaypoints;
 
+	// 성능 수정(v1.0.0 정리, 2026-07-30) — 이 시각화를 끄는 스위치가 아예 없어, 레벨의 웨이포인트
+	// 전부(실측 425개)가 세션 내내 1초마다 스피어 1개 + 연결선마다 화살표 1개를 그렸다(총 2,000개 규모의
+	// 디버그 드로우가 매초, 렌더 스레드까지 영향). 기본값 true라 지금까지의 화면 그대로이고, 끄면
+	// BeginPlay에서 타이머 자체를 등록하지 않는다. 425개를 일일이 끌 필요 없이
+	// BP_FactoryNavWaypoint의 Class Defaults에서 한 번만 해제하면 전체에 적용된다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Debug")
+	bool bShowDebugVisualization = true;
+
 	// Docs에 없는 구현값 — 디버그 시각화(스피어+방향 화살표) 갱신 간격.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Debug")
 	float DebugDrawIntervalSeconds = 1.f;

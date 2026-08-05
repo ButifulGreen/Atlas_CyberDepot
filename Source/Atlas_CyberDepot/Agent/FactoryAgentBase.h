@@ -39,7 +39,17 @@ class AFactoryAgentBase : public ACharacter
 public:
 	AFactoryAgentBase();
 
-	static constexpr float BlockedThresholdSeconds = 2.f;
+	// CLAUDE.md 5번 규칙 준수(v1.0.0 정리, 2026-07-30) — 플레이테스트로 조정될 값인데 static constexpr로
+	// 하드코딩돼 있어 재컴파일 없이는 못 바꿨다(FactoryTransportRobot의 MaxBreakdownChanceCap과 동일한 사례).
+	// "Moving/Pause인데 이 시간 넘게 실제로 안 움직이면 막힌 것으로 간주"하는 안전망 임계치.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
+	float BlockedThresholdSeconds = 2.f;
+
+	// Docs에 없는 구현값 — 캡슐 위에 DisplayName/OperationCount를 띄우는 디버그 라벨(0.1초 주기 타이머).
+	// v1.0.0 정리(2026-07-30) — 끄는 스위치가 아예 없어 로봇 수만큼 타이머가 상시 돌았다. 기본값은 true라
+	// 지금까지의 화면 그대로이고, 패키징/시연 전에 여기서 끄면 타이머 자체가 등록되지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Debug")
+	bool bShowOperationCountDebugLabel = true;
 
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	FGuid AgentID;
@@ -235,6 +245,8 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	// UOutboundDispatchSubsystem의 에이전트 레지스트리에서 자신을 해제한다(BeginPlay의 등록과 짝).
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION()
 	virtual void OnRep_CurrentState();

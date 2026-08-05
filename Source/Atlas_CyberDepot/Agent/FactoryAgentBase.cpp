@@ -119,6 +119,17 @@ void AFactoryAgentBase::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// 성능 수정(v1.0.0 정리) — 트립 짝 조회/배차 스윕이 매번 월드 전체를 스캔하지 않도록 여기서 스스로
+	// 등록한다(UOutboundDispatchSubsystem::RegisterAgent 주석 참고). 서브시스템의 OnWorldBeginPlay는
+	// 엔진상 액터 BeginPlay보다 먼저 실행되므로 이 시점엔 항상 존재한다.
+	if (UWorld* World = GetWorld())
+	{
+		if (UOutboundDispatchSubsystem* Dispatch = World->GetSubsystem<UOutboundDispatchSubsystem>())
+		{
+			Dispatch->RegisterAgent(this);
+		}
+	}
+
 	if (HasAuthority() && !AgentID.IsValid())
 	{
 		AgentID = FGuid::NewGuid();
@@ -143,7 +154,8 @@ void AFactoryAgentBase::BeginPlay()
 	// Docs에 없는 구현값 — 정비 임계치 테스트용. GetRepairComponent()가 있는(=Atlas/TransportRobot) 에이전트만 표시.
 	// 버그 수정(사용자 지시) — 기존 1초 주기는 로봇이 이동하면 표시가 허공에 남았다가 새 위치에 다시
 	// 그려지는 것처럼 보였다. 0.1초로 줄여 눈에 띄게 끊기지 않도록 한다.
-	if (GetRepairComponent())
+	// v1.0.0 정리 — bShowOperationCountDebugLabel이 꺼져 있으면 타이머 자체를 걸지 않는다.
+	if (bShowOperationCountDebugLabel && GetRepairComponent())
 	{
 		GetWorldTimerManager().SetTimer(DebugOperationCountTimerHandle, this, &AFactoryAgentBase::DrawDebugOperationCountLabel, 0.1f, true);
 	}
@@ -155,6 +167,19 @@ void AFactoryAgentBase::BeginPlay()
 		GetComponents<USafetyTraceMarkerComponent>(SafetyTraceMarkers);
 		GetWorldTimerManager().SetTimer(SafetyTraceTimerHandle, this, &AFactoryAgentBase::RunSafetyTraceCheck, SafetyTraceIntervalSeconds, true);
 	}
+}
+
+void AFactoryAgentBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UOutboundDispatchSubsystem* Dispatch = World->GetSubsystem<UOutboundDispatchSubsystem>())
+		{
+			Dispatch->UnregisterAgent(this);
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
 }
 
 void AFactoryAgentBase::DrawDebugOperationCountLabel()
