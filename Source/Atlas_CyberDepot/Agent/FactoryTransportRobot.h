@@ -105,10 +105,43 @@ public:
 	void OnTaskCompleted();
 
 	// 6단계 신규 — 배송로봇은 트레이/선반을 직접 건드리지 않고, 아틀라스가 소켓으로 직접 주고받는다.
-	// 아틀라스가 TransferItem(Destination=this)로 물품을 건널 때 호출 — 부착 후 DropoffPoint로 이동 재개.
-	void OnItemGivenByAtlas(ALogisticsItem* Item);
-	// 아틀라스가 TransferItem(Source=this)로 물품을 가져갈 때 호출 — 비우고 트립 완료 처리.
+	// 아틀라스가 TransferItem(Destination=this)로 물품을 건널 때 호출 — 이벤트 발행 등 장부 처리만
+	// 하고 끝(시각적 부착은 더 이상 여기서 안 함 — 사용자 지시(2026-07-26), 아래 AttachPayloadVisualOnly
+	// 참고. 출발도 더 이상 여기서 안 함 — 버그 수정(사용자 지시), NotifyAtlasHandoffMotionComplete가 이어받는다).
+	void OnItemGivenByAtlas();
+	// 아틀라스가 TransferItem(Source=this)로 물품을 가져갈 때 호출 — 대기존 반납 등 장부 처리만 하고
+	// 끝(시각적 분리는 더 이상 여기서 안 함 — 사용자 지시(2026-07-26), 아래 DetachPayloadVisualOnly 참고.
+	// 트립 완료 처리도 더 이상 여기서 안 함 — 버그 수정(사용자 지시), NotifyAtlasHandoffMotionComplete가 이어받는다).
 	void OnItemCollectedByAtlas();
+
+	// 사용자 지시(2026-07-26) — OnItemGivenByAtlas/OnItemCollectedByAtlas에서 시각적 부착/해제만
+	// 분리. 아틀라스가 자신의 GrabContact 처리(HandleGrabContactReached)와 같은 시점에 직접 호출해,
+	// 핸드오프 양쪽(아틀라스 손 / 로봇 소켓)이 같은 순간에 아이템이 옮겨가 보이도록 한다.
+	void AttachPayloadVisualOnly(ALogisticsItem* Item);
+	void DetachPayloadVisualOnly();
+
+	// 버그 수정(사용자 지시) — 아틀라스의 그랩 몽타주 Notify(손이 실제로 소켓에 닿는 시점)가 호출.
+	// 지붕을 닫고, PayloadItem이 채워져 있으면(방금 받음) DropoffPoint로 출발, 비어있으면(방금 내줌)
+	// 트립 완료 처리를 진행한다 — 지붕이 닫히기 전에 팔과 충돌하며 움직이는 것을 막기 위해 이 시점까지
+	// 미뤄뒀다.
+	void NotifyAtlasHandoffMotionComplete();
+
+	// 실제 소켓("ItemSocket", BodyMeshComponent 기준) 월드 위치 — 아틀라스가 IK 손 타겟으로 사용.
+	FVector GetItemSocketWorldLocation() const;
+
+	// 사용자 지시(2026-08-05) — 배송로봇은 아틀라스와 동일하게 작업 마커를 바라보되, 적재부가 마커를
+	// 향해야 하므로 Z축(Yaw)으로 이만큼 더 돈다. 메쉬의 정면이 어느 쪽인지에 따라 부호를 뒤집어야 할 수
+	// 있어 에디터에서 조정 가능하게 노출.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition")
+	float WorkFacingYawOffsetDegrees = 90.f;
+
+	// 작업마커 도착 시 자동 개방(아틀라스와 신호 주고받지 않음 — OnArrivedAtDestination이 호출).
+	UFUNCTION(BlueprintImplementableEvent, Category = "Roof")
+	void BP_OnRoofOpenRequested();
+
+	// NotifyAtlasHandoffMotionComplete가 호출.
+	UFUNCTION(BlueprintImplementableEvent, Category = "Roof")
+	void BP_OnRoofCloseRequested();
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -126,6 +159,11 @@ private:
 	// PickupPoint/DropoffPoint가 Tray면 GetTransportRobotWorkLocation(), Shelf면 방향에 맞는
 	// 스테이징 트랜스폼 위치를 반환한다(선반은 슬롯 개념이 없는 로봇 대기 지점 1곳뿐).
 	FVector GetTaskPointLocation(AActor* PointActor, bool bIsPickupSide) const;
+
+	// 사용자 지시(2026-08-05) — 작업 마커 자체의 월드 위치(Tray는 ItemEndMarker, Shelf는 슬롯 마커).
+	// 예전엔 마커에 저장된 회전값을 그대로 썼으나, 이제 아틀라스와 동일하게 "마커를 바라보는" 각도를
+	// 위치에서 계산한다(WorkFacingYawOffsetDegrees만큼 추가 회전).
+	FVector GetTaskPointMarkerLocation(AActor* PointActor) const;
 
 	// 버그 수정 — PointActor가 Tray면 이동 전에 TransportRobotWorkZone을 먼저 예약한다. 이미 다른
 	// 배송로봇이 점유 중이면 이동을 미루고 TrayZoneRetryIntervalSeconds마다 재시도한다(선반은 슬롯
