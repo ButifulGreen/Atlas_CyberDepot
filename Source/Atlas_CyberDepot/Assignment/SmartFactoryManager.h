@@ -34,6 +34,21 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|Economy")
 	float ReorderCooldownSeconds = 5.f;
 
+	// 버그 수정(사용자 지시) — 웨이포인트 그래프가 촘촘한 격자라 목적지까지 총 거리가 동일한 경로가
+	// 여러 개 존재할 때, 계단식 지그재그 대신 방향 전환이 적은 경로를 선호하도록 UFactoryWaypointNavigation
+	// Subsystem::FindPath가 방향 전환마다 가상 비용을 더한다(08_Navigation.md 참고). 격자 간격이 구간마다
+	// 다르고(짧은 곳은 100유닛) 완전한 직각도 아니라서(사용자 확인), 고정값 대신 지금 밟는 간선 길이에 대한
+	// 비율로 계산 — 간격이 짧은 구간에서 턴 하나 피하자고 여러 칸을 우회하는 과잉 반응을 막는다. Docs에
+	// 없는 구현값 — WorldSubsystem에 직접 두면 BP 서브클래스 편집값이 GetSubsystem()에 반영 안 되는
+	// 기존 버그(ItemPriceTable 등과 동일 사유)가 있어 GameState인 이 클래스에 둔다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|WaypointNav")
+	float WaypointTurnPenaltyRatio = 1.5f;
+
+	// 이 각도(도) 이내의 방향 차이는 직선으로 취급(턴으로 안 침) — 격자가 완전한 직각이 아니라서
+	// 약간의 배치 오차/틀어짐까지 매번 턴으로 잡으면 페널티가 과하게 자주 붙는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|WaypointNav")
+	float WaypointStraightAngleToleranceDegrees = 15.f;
+
 	// 외부업체 랜덤 주문. 배열 크기가 곧 업체 수(요구사항은 5, 나중에 조정 가능).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|Economy")
 	TArray<FName> VendorNames = { TEXT("Vendor A"), TEXT("Vendor B"), TEXT("Vendor C"), TEXT("Vendor D"), TEXT("Vendor E") };

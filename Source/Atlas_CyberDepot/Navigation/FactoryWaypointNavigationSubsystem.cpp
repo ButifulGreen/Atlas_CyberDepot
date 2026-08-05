@@ -4,6 +4,7 @@
 #include "Atlas_CyberDepot.h"
 #include "Navigation/FactoryNavWaypoint.h"
 #include "Agent/FactoryAgentBase.h"
+#include "Assignment/SmartFactoryManager.h"
 #include "Kismet/GameplayStatics.h"
 
 void UFactoryWaypointNavigationSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -21,6 +22,30 @@ void UFactoryWaypointNavigationSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			AllWaypoints.Add(Waypoint);
 		}
 	}
+
+	// 턴 페널티 기준값 — 그래프 전체 간선 길이의 평균(헤더의 AverageEdgeLength 주석 참고).
+	// 양방향으로 배선된 간선은 양쪽에서 한 번씩 세지만, 평균이므로 결과에 영향이 없다.
+	double TotalEdgeLength = 0.0;
+	int32 EdgeCount = 0;
+	for (const TObjectPtr<AFactoryNavWaypoint>& Waypoint : AllWaypoints)
+	{
+		if (!Waypoint)
+		{
+			continue;
+		}
+		for (const TObjectPtr<AFactoryNavWaypoint>& Neighbor : Waypoint->ConnectedWaypoints)
+		{
+			if (Neighbor)
+			{
+				TotalEdgeLength += FVector::Dist(Waypoint->GetActorLocation(), Neighbor->GetActorLocation());
+				++EdgeCount;
+			}
+		}
+	}
+	AverageEdgeLength = (EdgeCount > 0) ? static_cast<float>(TotalEdgeLength / EdgeCount) : 0.f;
+
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Nav] 웨이포인트 그래프 캐싱 완료 — 노드 %d개, 간선 %d개, 평균 간선 길이 %.1f(턴 페널티 기준값)"),
+		AllWaypoints.Num(), EdgeCount, AverageEdgeLength);
 }
 
 AFactoryNavWaypoint* UFactoryWaypointNavigationSubsystem::FindNearestWaypoint(const FVector& Location, EActorType AgentType) const
@@ -211,35 +236,81 @@ bool UFactoryWaypointNavigationSubsystem::FindPath(AFactoryNavWaypoint* Start, A
 
 	const EActorType AgentType = RequestingAgent->AgentType;
 
-	TMap<AFactoryNavWaypoint*, float> BestCost;
-	TMap<AFactoryNavWaypoint*, AFactoryNavWaypoint*> CameFrom;
-	TArray<AFactoryNavWaypoint*> Frontier;
+	// 버그 수정(사용자 지시) — 격자형 웨이포인트에서 총 거리가 동일한 경로가 여러 개 있을 때(예: 아래
+	// 5칸+오른쪽 5칸을 어떤 순서로 조합해도 총 거리는 같음) 순수 거리 기준 다익스트라는 그중 아무거나
+	// 골라 계단식 지그재그가 나올 수 있다. 탐색 상태를 노드 하나가 아니라 "(노드, 어느 노드에서
+	// 왔는지)" 쌍으로 확장해, 직전 이동 방향과 다른 방향으로 꺾일 때만 WaypointTurnPenalty를 더한다 —
+	// 방향 전환 횟수가 적은 경로가 더 싸지므로 동점 상황에서 긴 직선 구간을 자연히 선호하게 된다.
+	using FPathState = TPair<AFactoryNavWaypoint*, AFactoryNavWaypoint*>; // Key=현재 노드, Value=직전 노드(Start는 nullptr)
 
-	BestCost.Add(Start, 0.f);
-	Frontier.Add(Start);
+	// 버그 수정(사용자 리포트, 2026-07-30) — 턴 1회 비용을 "진입 간선 길이 × 비율"이 아니라 그래프 평균
+	// 간선 길이 기준의 상수로 고정한다(경위는 헤더의 AverageEdgeLength 주석 참고). 이제 어느 턴이든 값이
+	// 같아서 "방향 전환이 적은 경로"가 실제로 싸게 나온다. 각도 임계값은 그대로 — 배치 오차가 5° 미만이라
+	// 15° 임계값이 오검출을 낼 여지가 없음을 사용자가 확인했다.
+	const AMSmartFactoryManager* Manager = GetWorld() ? GetWorld()->GetGameState<AMSmartFactoryManager>() : nullptr;
+	const float TurnPenaltyRatio = Manager ? Manager->WaypointTurnPenaltyRatio : 1.5f;
+	const float StraightAngleToleranceDegrees = Manager ? Manager->WaypointStraightAngleToleranceDegrees : 15.f;
+	const float StraightDotThreshold = FMath::Cos(FMath::DegreesToRadians(StraightAngleToleranceDegrees));
+	const float TurnPenalty = AverageEdgeLength * TurnPenaltyRatio;
+
+	// 버그 수정(사용자 리포트, 2026-07-30) — 예전엔 시작 상태의 진입 방향이 없어(ArrivedFrom==nullptr) 첫
+	// 간선의 턴이 항상 무료였다. 탐색기 입장에서 "정면으로 그대로 출발"과 "뒤로 180° 돌아 출발"이 같은
+	// 비용이었다는 뜻이라, 배송로봇(ShouldTurnInPlaceBeforeMoving()==true)이 작업을 마치고 출발할 때마다
+	// 뜬금없이 제자리 회전하는 증상의 원인이었다. 로봇의 현재 정면을 가상의 진입 방향으로 넣어 첫 간선도
+	// 동일하게 턴 판정을 받게 한다(경로 Route[0]은 "지금 있는 자리" 앵커라 실제 첫 이동이 Route[0]→Route[1]
+	// 간선과 일치하므로, 이 판정이 곧 로봇이 실제로 틀어야 하는 각도다).
+	const FVector InitialIncomingDir = RequestingAgent->GetActorForwardVector().GetSafeNormal();
+
+	// 성능 수정(v1.0.0 정리, 2026-07-30) — 프론티어를 이진 힙으로 바꾸고 비용을 항목에 직접 담는다.
+	// 예전엔 최소 비용 상태를 고르려고 매 팝마다 프론티어 전체를 선형 스캔하면서 원소마다 BestCost(TMap,
+	// 키가 TPair<포인터,포인터>) 해시 조회를 했고, 간선 완화마다 AddUnique의 O(F) 스캔이 또 붙었다.
+	// 탐색 상태가 노드가 아니라 (노드, 직전 노드) 쌍이라 상태 수가 노드 수(425)가 아니라 간선 수에
+	// 비례한다는 점이 원래 주석("노드 수가 적어 힙이 불필요")의 전제 오류였다.
+	struct FFrontierEntry
+	{
+		FPathState State;
+		float Cost = 0.f;
+	};
+	auto IsCheaper = [](const FFrontierEntry& A, const FFrontierEntry& B) { return A.Cost < B.Cost; };
+
+	TMap<FPathState, float> BestCost;
+	TMap<FPathState, FPathState> CameFrom;
+	TArray<FFrontierEntry> Frontier;
+
+	const FPathState StartState(Start, nullptr);
+	BestCost.Add(StartState, 0.f);
+	Frontier.HeapPush({ StartState, 0.f }, IsCheaper);
+
+	FPathState TargetState(nullptr, nullptr);
+	bool bFoundTarget = false;
 
 	while (Frontier.Num() > 0)
 	{
-		// 선형 탐색으로 최소 비용 노드 선택 — 웨이포인트 수가 공장 규모라 힙이 불필요할 만큼 적다.
-		int32 BestIndex = 0;
-		float BestNodeCost = BestCost[Frontier[0]];
-		for (int32 Index = 1; Index < Frontier.Num(); ++Index)
+		FFrontierEntry BestEntry;
+		Frontier.HeapPop(BestEntry, IsCheaper);
+
+		// 지연 삭제 — 같은 상태가 더 싼 비용으로 다시 들어갔으면 이 항목은 낡은 사본이므로 건너뛴다
+		// (AddUnique로 중복을 막던 비용을 없애는 대신 여기서 한 번 걸러낸다).
+		const float* RecordedCost = BestCost.Find(BestEntry.State);
+		if (!RecordedCost || BestEntry.Cost > *RecordedCost)
 		{
-			const float Cost = BestCost[Frontier[Index]];
-			if (Cost < BestNodeCost)
-			{
-				BestNodeCost = Cost;
-				BestIndex = Index;
-			}
+			continue;
 		}
 
-		AFactoryNavWaypoint* Current = Frontier[BestIndex];
-		Frontier.RemoveAtSwap(BestIndex);
+		const FPathState CurrentState = BestEntry.State;
+		AFactoryNavWaypoint* Current = CurrentState.Key;
+		AFactoryNavWaypoint* ArrivedFrom = CurrentState.Value;
 
 		if (Current == Target)
 		{
+			TargetState = CurrentState;
+			bFoundTarget = true;
 			break;
 		}
+
+		const FVector IncomingDir = ArrivedFrom
+			? (Current->GetActorLocation() - ArrivedFrom->GetActorLocation()).GetSafeNormal()
+			: InitialIncomingDir;
 
 		for (const TObjectPtr<AFactoryNavWaypoint>& NeighborPtr : Current->ConnectedWaypoints)
 		{
@@ -252,42 +323,56 @@ bool UFactoryWaypointNavigationSubsystem::FindPath(AFactoryNavWaypoint* Start, A
 			{
 				continue;
 			}
+			// 방금 온 노드로 곧장 되돌아가는 이동은 방향 전환 상태 확장으로 더 이상 자동으로 걸러지지
+			// 않아(직전엔 비용 비교로 자연히 배제됐음) 명시적으로 제외한다 — 항상 손해인 이동이라 안전.
+			if (Neighbor == ArrivedFrom)
+			{
+				continue;
+			}
 
-			const float NewCost = BestCost[Current] + FVector::Dist(Current->GetActorLocation(), Neighbor->GetActorLocation());
-			const float* ExistingCost = BestCost.Find(Neighbor);
+			const FVector OutgoingDir = (Neighbor->GetActorLocation() - Current->GetActorLocation()).GetSafeNormal();
+			// IncomingDir이 0이면(현재 정면을 못 구한 예외 상황) 판정 자체를 건너뛴다 — 예전 동작과 동일.
+			const bool bIsTurn = !IncomingDir.IsNearlyZero() && FVector::DotProduct(IncomingDir, OutgoingDir) < StraightDotThreshold;
+
+			const float EdgeDistance = FVector::Dist(Current->GetActorLocation(), Neighbor->GetActorLocation());
+			const float EdgeCost = EdgeDistance + (bIsTurn ? TurnPenalty : 0.f);
+			const float NewCost = BestEntry.Cost + EdgeCost;
+
+			const FPathState NeighborState(Neighbor, Current);
+			const float* ExistingCost = BestCost.Find(NeighborState);
 			if (!ExistingCost || NewCost < *ExistingCost)
 			{
-				BestCost.Add(Neighbor, NewCost);
-				CameFrom.Add(Neighbor, Current);
-				Frontier.AddUnique(Neighbor);
+				BestCost.Add(NeighborState, NewCost);
+				CameFrom.Add(NeighborState, CurrentState);
+				Frontier.HeapPush({ NeighborState, NewCost }, IsCheaper);
 			}
 		}
 	}
 
-	if (!CameFrom.Contains(Target))
+	if (!bFoundTarget)
 	{
 		// 버그 수정(2차) — 실패한 노드마다 도달 가능했던 전체 노드를 비용과 함께 문자열로 join해 한 줄
 		// 로그로 남기던 방식이, 혼잡으로 실패가 잦아지는 시점(점유로 막힌 이웃이 많아짐)에 한 프레임
 		// 안에서 여러 번 겹쳐 발생하며 대형 문자열 조립+로그 출력 비용으로 에디터가 순간적으로 멈췄다.
 		// 그래프가 실제로 끊긴 경우는 도달 노드 수만으로도 이상 신호를 알 수 있어(전체 대비 지나치게
 		// 적으면 끊긴 것) 개수만 남긴다.
-		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Nav] FindPath 실패 — %s에서 %s까지 경로 없음(도달 가능 노드 %d개)"),
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Nav] FindPath 실패 — %s에서 %s까지 경로 없음(도달 가능 상태 %d개)"),
 			*Start->GetName(), *Target->GetName(), BestCost.Num());
 		return false;
 	}
 
 	TArray<AFactoryNavWaypoint*> Reversed;
-	AFactoryNavWaypoint* Walker = Target;
-	Reversed.Add(Walker);
-	while (Walker != Start)
+	FPathState Walker = TargetState;
+	Reversed.Add(Walker.Key);
+	while (Walker.Key != Start)
 	{
-		AFactoryNavWaypoint** Prev = CameFrom.Find(Walker);
+		const FPathState* Prev = CameFrom.Find(Walker);
 		if (!Prev)
 		{
 			return false;
 		}
 		Walker = *Prev;
-		Reversed.Add(Walker);
+		Reversed.Add(Walker.Key);
 	}
 
 	OutRoute.Reserve(Reversed.Num());
