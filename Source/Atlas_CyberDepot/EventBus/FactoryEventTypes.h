@@ -200,8 +200,10 @@ struct FTrainingLogEntry
 
 	// 2026-07-23 — 아이템/정비/배정/조작 주체 필드 추가로 2로 상향(아래 참고). 이전 버전 기록 파일은 이
 	// 필드들이 전부 기본값으로 채워지지 않고 아예 없는 상태였다.
+	// 2026-07-30 — 태스크 생명주기(배정/픽업/완료) 항목이 이 스트림에 합류하면서 3으로 상향(맨 아래
+	// bIsTaskLifecycleEvent 이하 참고).
 	UPROPERTY(BlueprintReadOnly)
-	uint8 SchemaVersion = 2;
+	uint8 SchemaVersion = 3;
 
 	UPROPERTY(BlueprintReadOnly)
 	FDateTime Timestamp;
@@ -265,4 +267,21 @@ struct FTrainingLogEntry
 	// 참고) — 학습 데이터 소비자가 같은 문제를 겪지 않도록 명시적으로 싣는다.
 	UPROPERTY(BlueprintReadOnly)
 	bool bIsPlayerControlled = false;
+
+	// 이하 사용자 지시(2026-07-30)로 추가 — SchemaVersion 2→3.
+	// FTaskLifecycleEvent 채널은 발행만 되고 구독자가 하나도 없어(v1.0.0 정리 분석에서 확인) 배정/픽업/완료
+	// 라는 이산적 결정 시점이 학습 데이터에 전혀 남지 않고 있었다. 별도 스트림을 새로 만들지 않고 이
+	// 스키마에 합류시킨다 — 소비자가 한 가지 레코드 형태만 파싱하면 되고, 이벤트 시점의 에이전트 전체
+	// 상태(위치/상태/소지품/누적작업수)가 같은 줄에 함께 실려 별도 조인이 필요 없다.
+	UPROPERTY(BlueprintReadOnly)
+	bool bIsTaskLifecycleEvent = false;
+
+	UPROPERTY(BlueprintReadOnly)
+	ETaskLifecycleEventType TaskEventType = ETaskLifecycleEventType::Assigned;
+
+	// 이 생명주기 이벤트가 가리키는 배정/트립 ID. 위 CurrentAssignmentID(이벤트 시점에 에이전트가 실제로
+	// 들고 있는 배정)와 일부러 분리했다 — Completed는 배정이 정리되는 순간에 발행돼 둘이 어긋날 수 있고,
+	// 그 어긋남 자체가 "무엇이 끝났고 무엇으로 넘어갔는지"를 나타내는 유의미한 신호다.
+	UPROPERTY(BlueprintReadOnly)
+	FGuid TaskOrAssignmentID;
 };

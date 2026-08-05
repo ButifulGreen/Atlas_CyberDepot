@@ -7,6 +7,7 @@
 #include "TrainingDataRecorderSubsystem.generated.h"
 
 struct FTrainingLogEntry;
+struct FTaskLifecycleEvent;
 class IFileHandle;
 
 // Docs/10_Benchmark_Replay.md — AI 학습용 데이터 전용 기록기. UReplayRecorderSubsystem(리플레이 재생용,
@@ -31,16 +32,22 @@ public:
 	void StartRecording(const FString& FilePath);
 	void StopRecording();
 	void OnTrainingLogReceived(const FTrainingLogEntry& Entry);
+	// 사용자 지시(2026-07-30) — 구독자가 없어 버려지던 FTaskLifecycleEvent 채널을 학습 데이터에 합류시킨다.
+	// 이벤트에 실린 ActorID로 해당 에이전트를 찾아 그 시점의 전체 상태까지 같은 줄에 채워 넣는다.
+	void OnTaskLifecycleReceived(const FTaskLifecycleEvent& Event);
 
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
 	virtual void Deinitialize() override;
 
 private:
 	void FlushToDisk();
+	// 직렬화 + ElapsedSinceLastEntrySeconds 계산 + 파일 쓰기 — 위 두 수신 경로가 공용으로 쓴다.
+	void WriteEntry(FTrainingLogEntry Entry);
 
 	TUniquePtr<IFileHandle> RecordingFile;
 	// ActorID별 직전 기록 시각 — 수신한 항목의 ElapsedSinceLastEntrySeconds를 여기서 계산해 채운다.
 	TMap<FGuid, FDateTime> LastEntryTimestamps;
 	FDelegateHandle TrainingLogHandle;
+	FDelegateHandle TaskLifecycleHandle;
 	FTimerHandle FlushTimerHandle;
 };

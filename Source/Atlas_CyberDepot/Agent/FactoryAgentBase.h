@@ -109,6 +109,11 @@ public:
 	virtual void SetState(EAgentState NewState);
 	FStateSnapshot ToSnapshot() const;
 
+	// 사용자 지시(2026-07-30) — UTrainingDataRecorderSubsystem이 태스크 생명주기 이벤트를 받았을 때, 그
+	// 이벤트만으로는 알 수 없는 에이전트 전체 상태(위치/상태/소지품/누적작업수)를 같은 줄에 함께 싣기
+	// 위해 public으로 노출한다. 순수 조회라 외부 호출이 안전하다.
+	FTrainingLogEntry BuildTrainingLogEntry() const;
+
 	// 7단계 후속 — AIdleWaitingZone::AssignHomeSlots가 호출해 HomeIdleZone/HomeSlotIndex를 채운다.
 	void AssignHomeIdleZoneSlot(AIdleWaitingZone* Zone, int32 SlotIndex);
 	// 7단계 신규 — 유휴 상태(할 일 없음)면 항상 대기실로 향한다는 규칙의 공용 구현.
@@ -273,10 +278,9 @@ private:
 	// 즉시)가 공용으로 호출.
 	void PublishReplaySnapshot() const;
 
-	// Docs/10_Benchmark_Replay.md — AI 학습 로그(FTrainingLogEntry) 공용 발행 경로. Timestamp/ActorID/
-	// ActorType/CurrentState/Location까지만 채운 기본형은 BuildTrainingLogEntry가, 이동 관련 필드
+	// Docs/10_Benchmark_Replay.md — AI 학습 로그(FTrainingLogEntry) 공용 발행 경로.
+	// BuildTrainingLogEntry는 위 public 구역에 있고(외부 소비자 참고), 이동 관련 필드
 	// (MoveDestination/SelectedWaypointName)까지 채우는 건 EmitMovementTrainingLog가 담당한다.
-	FTrainingLogEntry BuildTrainingLogEntry() const;
 	void EmitTrainingLogEntry(const FTrainingLogEntry& Entry) const;
 	// AIController->RequestMoveWithFilter를 호출하는 모든 지점에서 그 직전에 호출 — Waypoint가 nullptr이면
 	// 마커 좌표(FinalHop)로 직행하는 이동이라는 뜻.
