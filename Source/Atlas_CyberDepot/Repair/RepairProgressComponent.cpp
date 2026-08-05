@@ -26,7 +26,7 @@ void URepairProgressComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	TickRepairProgress(DeltaTime);
 }
 
-void URepairProgressComponent::Server_JoinRepair(AFactoryAgentBase* Repairer)
+void URepairProgressComponent::JoinRepair(AFactoryAgentBase* Repairer)
 {
 	if (!Repairer)
 	{
@@ -46,7 +46,7 @@ void URepairProgressComponent::Server_JoinRepair(AFactoryAgentBase* Repairer)
 		*Repairer->GetName(), GetOwner() ? *GetOwner()->GetName() : TEXT("?"), GetValidRepairerCount());
 }
 
-void URepairProgressComponent::Server_LeaveRepair(AFactoryAgentBase* Repairer)
+void URepairProgressComponent::LeaveRepair(AFactoryAgentBase* Repairer)
 {
 	if (!Repairer)
 	{
@@ -137,7 +137,7 @@ void URepairProgressComponent::OnRepairCompleted()
 	AMSmartFactoryManager* Manager = Owner->GetWorld() ? Owner->GetWorld()->GetGameState<AMSmartFactoryManager>() : nullptr;
 
 	// 정비자를 통보 없이 방치하면 AI NPC는 UnderRepair에 영구히 멈춰 FindNearestAvailableNPC 후보에서
-	// 계속 빠진다. Reset 전에 스냅샷을 떠서(재귀적으로 Server_LeaveRepair가 같은 배열을 건드리는 걸 피함)
+	// 계속 빠진다. Reset 전에 스냅샷을 떠서(재귀적으로 LeaveRepair가 같은 배열을 건드리는 걸 피함)
 	// AI 제어 중인 NPC와 빙의 중인 플레이어를 나눠 처리한다(8단계).
 	const TArray<TWeakObjectPtr<AFactoryAgentBase>> RepairersSnapshot = ActiveRepairers;
 

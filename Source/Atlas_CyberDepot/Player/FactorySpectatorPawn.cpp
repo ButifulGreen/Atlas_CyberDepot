@@ -165,8 +165,8 @@ void AFactorySpectatorPawn::OnInteractTriggered(const FInputActionValue& Value)
 		return;
 	}
 
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Interact] %s: %s 빙의 요청(Server_RequestPossessNPC)"), *GetName(), *NPC->GetName());
-	FactoryPC->Server_RequestPossessNPC(NPC);
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Interact] %s: %s 빙의 요청(RequestPossessNPC)"), *GetName(), *NPC->GetName());
+	FactoryPC->RequestPossessNPC(NPC);
 }
 
 void AFactorySpectatorPawn::OnClickTriggered(const FInputActionValue& Value)

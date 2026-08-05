@@ -76,7 +76,7 @@ public:
 	// AI 상태(정비/순찰 등)는 가로채기 허용 정책에 따라 체크하지 않는다.
 	bool CanBePossessedBy(APlayerController* RequestingController) const;
 
-	// 8단계 — 관전자 복귀 처리. AFactoryPlayerController::Server_ReleaseNPC가 자신의 관전자 폰을
+	// 8단계 — 관전자 복귀 처리. AFactoryPlayerController::ReleaseNPC가 자신의 관전자 폰을
 	// 다시 Possess하기 직전에 호출해, 이 NPC는 AI 제어로 복귀시킨다.
 	void ReleasePossession();
 
@@ -148,7 +148,7 @@ private:
 
 	void OnMoveTriggered(const FInputActionValue& Value);
 	void OnLookTriggered(const FInputActionValue& Value);
-	// F 전용 — 빙의 해제(Server_ReleaseNPC) 요청만 담당.
+	// F 전용 — 빙의 해제(ReleaseNPC) 요청만 담당.
 	void OnInteractTriggered(const FInputActionValue& Value);
 	// 좌클릭 전용 — 정비 참여/이탈 + 키오스크 상호작용(우선순위: 위젯이 열려있으면 닫기 > 정비 이탈 >
 	// 정비 참여 > 키오스크 열기).

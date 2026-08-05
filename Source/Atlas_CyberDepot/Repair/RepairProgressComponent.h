@@ -34,8 +34,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Repair")
 	float BaseRepairRate = 1.f;
 
-	void Server_JoinRepair(AFactoryAgentBase* Repairer);
-	void Server_LeaveRepair(AFactoryAgentBase* Repairer);
+	void JoinRepair(AFactoryAgentBase* Repairer);
+	void LeaveRepair(AFactoryAgentBase* Repairer);
 	void TickRepairProgress(float DeltaTime);
 	void OnRepairCompleted();
 	int32 GetValidRepairerCount() const;

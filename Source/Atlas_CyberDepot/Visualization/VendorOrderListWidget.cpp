@@ -45,7 +45,7 @@ void UVendorOrderListWidget::AcceptOrder(FGuid OrderID)
 	FKioskOrderRequest Request;
 	Request.RequestType = EOrderRequestType::OutboundApproval;
 	Request.TargetOrderID = OrderID;
-	PC->Server_SubmitKioskOrder(Kiosk, Request);
+	PC->SubmitKioskOrder(Kiosk, Request);
 }
 
 void UVendorOrderListWidget::SubmitInboundOrder(int32 QuantityA, int32 QuantityB, int32 QuantityC)
@@ -64,7 +64,7 @@ void UVendorOrderListWidget::SubmitInboundOrder(int32 QuantityA, int32 QuantityB
 	Request.QuantityA = QuantityA;
 	Request.QuantityB = QuantityB;
 	Request.QuantityC = QuantityC;
-	PC->Server_SubmitKioskOrder(Kiosk, Request);
+	PC->SubmitKioskOrder(Kiosk, Request);
 }
 
 void UVendorOrderListWidget::NativeDestruct()

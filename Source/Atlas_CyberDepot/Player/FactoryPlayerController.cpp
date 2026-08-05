@@ -17,19 +17,19 @@ void AFactoryPlayerController::OnPossess(APawn* InPawn)
 	}
 }
 
-void AFactoryPlayerController::Server_RequestPossessNPC(AFactoryNPCHuman* TargetNPC)
+void AFactoryPlayerController::RequestPossessNPC(AFactoryNPCHuman* TargetNPC)
 {
 	// 버그 수정(로깅 규율) — 이 RPC가 서버에 실제로 도착했는지조차 로그가 없어 확인할 수 없었다(클라이언트
 	// 쪽 IA_Interact/트레이스 문제와 서버 쪽 빙의 거부를 구분 불가).
 	if (!TargetNPC)
 	{
-		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] Server_RequestPossessNPC 무시 — TargetNPC가 없음(RPC는 도착함)"), *GetName());
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] RequestPossessNPC 무시 — TargetNPC가 없음(RPC는 도착함)"), *GetName());
 		return;
 	}
 
 	if (!TargetNPC->CanBePossessedBy(this))
 	{
-		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] Server_RequestPossessNPC 무시 — %s는 이미 다른 플레이어가 빙의 중"), *GetName(), *TargetNPC->GetName());
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] RequestPossessNPC 무시 — %s는 이미 다른 플레이어가 빙의 중"), *GetName(), *TargetNPC->GetName());
 		return;
 	}
 
@@ -37,13 +37,13 @@ void AFactoryPlayerController::Server_RequestPossessNPC(AFactoryNPCHuman* Target
 	Possess(TargetNPC);
 }
 
-void AFactoryPlayerController::Server_ReleaseNPC()
+void AFactoryPlayerController::ReleaseNPC()
 {
 	AFactoryNPCHuman* PossessedNPC = Cast<AFactoryNPCHuman>(GetPawn());
 	APawn* TargetSpectatorPawn = OriginalSpectatorPawn.Get();
 	if (!PossessedNPC || !TargetSpectatorPawn)
 	{
-		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] Server_ReleaseNPC 무시 — PossessedNPC=%s, OriginalSpectatorPawn=%s"),
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] ReleaseNPC 무시 — PossessedNPC=%s, OriginalSpectatorPawn=%s"),
 			*GetName(), PossessedNPC ? TEXT("있음") : TEXT("없음"), TargetSpectatorPawn ? TEXT("있음") : TEXT("없음"));
 		return;
 	}
@@ -61,12 +61,12 @@ void AFactoryPlayerController::Server_ReleaseNPC()
 	PossessedNPC->ReleasePossession();
 }
 
-void AFactoryPlayerController::Server_SubmitKioskOrder(AFactoryKioskTerminal* SourceKiosk, FKioskOrderRequest Request)
+void AFactoryPlayerController::SubmitKioskOrder(AFactoryKioskTerminal* SourceKiosk, FKioskOrderRequest Request)
 {
 	UWorld* World = GetWorld();
 	if (!SourceKiosk || !World)
 	{
-		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] Server_SubmitKioskOrder 무시 — SourceKiosk=%s, World=%s"),
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] SubmitKioskOrder 무시 — SourceKiosk=%s, World=%s"),
 			*GetName(), SourceKiosk ? TEXT("있음") : TEXT("없음"), World ? TEXT("있음") : TEXT("없음"));
 		return;
 	}
@@ -77,13 +77,13 @@ void AFactoryPlayerController::Server_SubmitKioskOrder(AFactoryKioskTerminal* So
 	ApplyKioskOrderRequest(World, Request);
 }
 
-void AFactoryPlayerController::Server_JoinRepair(UActorComponent* TargetRepairComponent)
+void AFactoryPlayerController::JoinRepair(UActorComponent* TargetRepairComponent)
 {
 	URepairProgressComponent* RepairComponent = Cast<URepairProgressComponent>(TargetRepairComponent);
 	AFactoryNPCHuman* PossessedNPC = Cast<AFactoryNPCHuman>(GetPawn());
 	if (!RepairComponent || !PossessedNPC)
 	{
-		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] Server_JoinRepair 무시 — RepairComponent=%s, PossessedNPC=%s"),
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] JoinRepair 무시 — RepairComponent=%s, PossessedNPC=%s"),
 			*GetName(), RepairComponent ? TEXT("있음") : TEXT("없음"), PossessedNPC ? TEXT("있음") : TEXT("없음"));
 		return;
 	}
@@ -91,7 +91,7 @@ void AFactoryPlayerController::Server_JoinRepair(UActorComponent* TargetRepairCo
 	PossessedNPC->JoinRepairAsPlayer(RepairComponent);
 }
 
-void AFactoryPlayerController::Server_LeaveRepair(UActorComponent* TargetRepairComponent)
+void AFactoryPlayerController::LeaveRepair(UActorComponent* TargetRepairComponent)
 {
 	// 버그 수정(8단계) — 인자로 받은 컴포넌트를 그대로 신뢰하지 않고, NPC 자신이 서버 권위로 들고 있는
 	// JoinedRepairComponent를 이탈시킨다(클라이언트가 지연된/잘못된 값을 보내도 안전).

@@ -22,27 +22,25 @@ class AFactoryPlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
-	// UFUNCTION(Server, Reliable)
-	void Server_RequestPossessNPC(AFactoryNPCHuman* TargetNPC);
+	// v1.0.0 정리(2026-07-30) — 위 경위대로 RPC가 아닌 평범한 함수가 된 지 오래인데 이름만 Server_ 접두사를
+	// 달고 있어, 단일 플레이어 코드베이스에서 "이건 서버에서만 도는 RPC"라는 잘못된 신호를 계속 보냈다.
+	// 접두사를 떼고 원래 RPC 선언 흔적(주석)도 함께 정리한다.
+	void RequestPossessNPC(AFactoryNPCHuman* TargetNPC);
 
-	// 원안(Docs)에는 없던 RPC — 관전자 복귀(빙의 해제)를 8단계 범위에 포함하기로 확정하며 추가.
-	// UFUNCTION(Server, Reliable)
-	void Server_ReleaseNPC();
+	// 원안(Docs)에는 없던 진입점 — 관전자 복귀(빙의 해제)를 8단계 범위에 포함하기로 확정하며 추가.
+	void ReleaseNPC();
 
-	// UFUNCTION(Server, Reliable)
-	void Server_SubmitKioskOrder(AFactoryKioskTerminal* SourceKiosk, FKioskOrderRequest Request);
+	void SubmitKioskOrder(AFactoryKioskTerminal* SourceKiosk, FKioskOrderRequest Request);
 
-	// UFUNCTION(Server, Reliable)
-	void Server_JoinRepair(UActorComponent* TargetRepairComponent);
+	void JoinRepair(UActorComponent* TargetRepairComponent);
 
-	// UFUNCTION(Server, Reliable)
-	void Server_LeaveRepair(UActorComponent* TargetRepairComponent);
+	void LeaveRepair(UActorComponent* TargetRepairComponent);
 
 protected:
 	virtual void OnPossess(APawn* InPawn) override;
 
 private:
-	// 빙의 전 스폰됐던 자신의 관전자 폰 — Server_ReleaseNPC에서 복귀 대상으로 사용
+	// 빙의 전 스폰됐던 자신의 관전자 폰 — ReleaseNPC에서 복귀 대상으로 사용
 	UPROPERTY()
 	TWeakObjectPtr<APawn> OriginalSpectatorPawn;
 };

@@ -48,7 +48,7 @@ struct FKioskOrderRequest
 };
 
 // Docs/02_Multiplayer_RPC.md §2 — 8단계. 레벨에 배치되는 정적 장비. 주문 데이터를 자체 보관하지 않고
-// 인터렉트 감지 대상(콜리전)만 제공한다 — 실제 처리는 AFactoryPlayerController::Server_SubmitKioskOrder가
+// 인터렉트 감지 대상(콜리전)만 제공한다 — 실제 처리는 AFactoryPlayerController::SubmitKioskOrder가
 // 서버측 서브시스템(UInventoryOrderSubsystem/UDeliveryOrderSubsystem)을 호출해 수행한다.
 UCLASS()
 class AFactoryKioskTerminal : public AActor
@@ -63,6 +63,6 @@ protected:
 	TObjectPtr<UBoxComponent> InteractCollision;
 };
 
-// 8단계 — AFactoryPlayerController::Server_SubmitKioskOrder가 호출하는 실제 처리부. RPC 함수 본체와
+// 8단계 — AFactoryPlayerController::SubmitKioskOrder가 호출하는 실제 처리부. RPC 함수 본체와
 // 분리해 두어 요청 검증/서브시스템 호출 로직을 독립적으로 테스트·재사용할 수 있게 한다.
 bool ApplyKioskOrderRequest(UWorld* World, const FKioskOrderRequest& Request);

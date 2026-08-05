@@ -145,22 +145,6 @@ void UDeliveryOrderSubsystem::DispatchOrder(FDeliveryOrder& Order)
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 주문(%s) 배차 시작"), *Order.VendorName.ToString(), *Order.OrderID.ToString());
 }
 
-void UDeliveryOrderSubsystem::RefreshOrderList()
-{
-	const FDateTime Now = FDateTime::UtcNow();
-
-	for (FDeliveryOrder& Order : ActiveOrders)
-	{
-		if (Order.Status == EOrderStatus::Available && Order.Deadline <= Now)
-		{
-			Order.Status = EOrderStatus::Expired;
-			OnOrderExpired(Order.OrderID);
-		}
-	}
-
-	// 신규 주문 생성 규칙(품목/수량 랜덤화 등)은 밸런싱과 함께 정해지는 이후 단계에서 채운다.
-}
-
 bool UDeliveryOrderSubsystem::TryPlaceTestOrder(EItemType ItemType, int32 Quantity)
 {
 	if (Quantity <= 0)
@@ -237,12 +221,6 @@ bool UDeliveryOrderSubsystem::TryCancelOrder(const FGuid& OrderID)
 	return true;
 }
 
-void UDeliveryOrderSubsystem::OnOrderExpired(const FGuid& OrderID)
-{
-	OnDeliveryResult.Broadcast(OrderID, false);
-	BroadcastVendorOrderDisplays();
-}
-
 void UDeliveryOrderSubsystem::MarkOrderCompleted(const FGuid& OrderID)
 {
 	FDeliveryOrder* Order = ActiveOrders.FindByPredicate([&OrderID](const FDeliveryOrder& O)
@@ -258,7 +236,6 @@ void UDeliveryOrderSubsystem::MarkOrderCompleted(const FGuid& OrderID)
 	const FName VendorName = Order->VendorName;
 	Order->Status = EOrderStatus::Completed;
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Economy] %s 주문(%s) 배송 완료"), *VendorName.ToString(), *OrderID.ToString());
-	OnDeliveryResult.Broadcast(OrderID, true);
 
 	// 버그 수정(사용자 지시, 2026-07-24) — 완료된 주문은 목록에서 바로 삭제하고(더 이상 Completed 상태로
 	// 남아있지 않음), 그 업체 타이머를 다시 가동한다.

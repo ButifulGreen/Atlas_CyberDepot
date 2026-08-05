@@ -27,13 +27,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "VendorOrder")
 	void BindToManager(AMSmartFactoryManager* Manager);
 
-	// Server_SubmitKioskOrder의 거리 체크(KioskInteractRadius)를 통과하려면 로컬 플레이어가 실제로 근접해
+	// SubmitKioskOrder의 거리 체크(KioskInteractRadius)를 통과하려면 로컬 플레이어가 실제로 근접해
 	// 있어야 하는 키오스크 액터를 지정한다(관제실 키오스크 등, 이 위젯을 배치한 곳 근처의 것).
 	UFUNCTION(BlueprintCallable, Category = "VendorOrder")
 	void BindToKiosk(AFactoryKioskTerminal* Kiosk);
 
 	// 수락 버튼(BP)이 호출 — EOrderRequestType::OutboundApproval로 기존 RPC 경로를 그대로 태운다.
-	// BoundKiosk가 없거나 로컬 플레이어가 근처에 없으면 서버에서 조용히 실패한다(Server_SubmitKioskOrder 그대로).
+	// BoundKiosk가 없거나 로컬 플레이어가 근처에 없으면 서버에서 조용히 실패한다(SubmitKioskOrder 그대로).
 	UFUNCTION(BlueprintCallable, Category = "VendorOrder")
 	void AcceptOrder(FGuid OrderID);
 
