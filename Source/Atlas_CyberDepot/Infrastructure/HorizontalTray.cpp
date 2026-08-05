@@ -6,6 +6,7 @@
 #include "Agent/FactoryAgentBase.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "DrawDebugHelpers.h"
 
 AHorizontalTray::AHorizontalTray()
 {
@@ -27,29 +28,64 @@ void AHorizontalTray::BeginPlay()
 	Super::BeginPlay();
 }
 
-FVector AHorizontalTray::ComputeWorkLocation(float DepthOffset, float LateralOffset) const
+FVector AHorizontalTray::ComputeWorkLocation(float DepthOffset) const
 {
 	// 버그 수정 — 아틀라스/배송로봇이 실제로 물품과 상호작용하는 지점은 항상 ItemEndMarker다
 	// (Inbound는 여기서 집고, Outbound는 여기에 놓는다 — OnItemPlacedByAtlas 참고).
-	return ItemEndMarker->GetComponentLocation()
-		+ GetActorForwardVector() * DepthOffset
-		+ GetActorRightVector() * LateralOffset;
+	// 정면축 하나만 쓰므로 마커·아틀라스·배송로봇은 항상 한 직선 위에 놓인다.
+	return ItemEndMarker->GetComponentLocation() + GetActorForwardVector() * DepthOffset;
 }
 
 FVector AHorizontalTray::GetAtlasWorkLocation() const
 {
-	return ComputeWorkLocation(AtlasWorkDistance, AtlasWorkLateralOffset);
+	return ComputeWorkLocation(AtlasWorkDistance);
 }
 
 FVector AHorizontalTray::GetTransportRobotWorkLocation() const
 {
-	return ComputeWorkLocation(TransportRobotWorkDistance, TransportRobotWorkLateralOffset);
+	return ComputeWorkLocation(TransportRobotWorkDistance);
 }
 
 void AHorizontalTray::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	TickConveyance(DeltaTime);
+	DrawWorkLocationDebug();
+}
+
+void AHorizontalTray::DrawWorkLocationDebug() const
+{
+	if (!bShowDebugVisualization)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World || !ItemEndMarker)
+	{
+		// 매 프레임 호출이라 Verbose로만 남긴다 — ItemEndMarker는 기본 서브오브젝트라 정상적으론 발생 불가.
+		UE_LOG(LogTemp, Verbose, TEXT("AHorizontalTray::DrawWorkLocationDebug: World 또는 ItemEndMarker가 없어 건너뜀 (%s)"), *GetName());
+		return;
+	}
+
+	// 두 작업 지점 모두 이 마커에서 계산된다(ComputeWorkLocation) — 기준점을 같이 그려야 오프셋이 보인다.
+	const FVector MarkerLocation = ItemEndMarker->GetComponentLocation();
+	DrawDebugSphere(World, MarkerLocation, 20.f, 8, FColor::White, false, -1.f, 0, 2.f);
+
+	// LifeTime -1 = 한 프레임만 유지(매 Tick 다시 그리므로 누적되지 않는다).
+	auto DrawWorkPoint = [World, &MarkerLocation](const FVector& WorkLocation, const FColor& BaseColor, bool bOccupied)
+	{
+		const FColor Color = bOccupied ? FColor::Green : BaseColor;
+		DrawDebugSphere(World, WorkLocation, 30.f, 8, Color, false, -1.f, 0, 2.f);
+		// 마커까지의 선 = 설정한 작업 거리(AtlasWorkDistance/TransportRobotWorkDistance)를 눈으로 확인.
+		DrawDebugLine(World, MarkerLocation, WorkLocation, Color, false, -1.f, 0, 2.f);
+		// 로봇이 도착 후 바라보게 되는 방향(마커 쪽).
+		const FVector ToMarker = (MarkerLocation - WorkLocation).GetSafeNormal();
+		DrawDebugDirectionalArrow(World, WorkLocation, WorkLocation + ToMarker * 60.f, 40.f, Color, false, -1.f, 0, 3.f);
+	};
+
+	DrawWorkPoint(GetAtlasWorkLocation(), FColor::Blue, WorkZoneOccupant.IsValid());
+	DrawWorkPoint(GetTransportRobotWorkLocation(), FColor::Red, TransportRobotWorkZoneOccupant.IsValid());
 }
 
 bool AHorizontalTray::TryReserveWorkZone(AFactoryAgentBase* Agent)
