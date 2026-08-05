@@ -69,7 +69,7 @@ void AFactoryNPCHuman::AssignMaintenance(AFactoryAgentBase* Target, ERepairType 
 	if (URepairProgressComponent* RepairComponent = Target->GetRepairComponent())
 	{
 		RepairComponent->CurrentRepairType = RepairType;
-		RepairComponent->Server_JoinRepair(this);
+		RepairComponent->JoinRepair(this);
 	}
 }
 
@@ -86,7 +86,7 @@ void AFactoryNPCHuman::ReturnToOfficeRoom()
 
 		if (URepairProgressComponent* RepairComponent = AssignedMaintenanceTarget->GetRepairComponent())
 		{
-			RepairComponent->Server_LeaveRepair(this);
+			RepairComponent->LeaveRepair(this);
 		}
 
 		AssignedMaintenanceTarget = nullptr;
@@ -451,7 +451,7 @@ void AFactoryNPCHuman::OnInteractTriggered(const FInputActionValue& Value)
 		return;
 	}
 
-	PC->Server_ReleaseNPC();
+	PC->ReleaseNPC();
 }
 
 void AFactoryNPCHuman::OnClickTriggered(const FInputActionValue& Value)
@@ -478,7 +478,7 @@ void AFactoryNPCHuman::OnClickTriggered(const FInputActionValue& Value)
 	if (JoinedRepairComponent)
 	{
 		UE_LOG(LogFactoryDispatch, Log, TEXT("[Interact] %s: 이미 참여 중인 정비 이탈 요청"), *DisplayName);
-		PC->Server_LeaveRepair(JoinedRepairComponent);
+		PC->LeaveRepair(JoinedRepairComponent);
 		return;
 	}
 
@@ -494,7 +494,7 @@ void AFactoryNPCHuman::OnClickTriggered(const FInputActionValue& Value)
 				GEngine->AddOnScreenDebugMessage(INDEX_NONE, 3.f, FColor::Green,
 					FString::Printf(TEXT("정비 대상 감지 — %s 참여 시작!"), *Target->DisplayName));
 			}
-			PC->Server_JoinRepair(TargetRepair);
+			PC->JoinRepair(TargetRepair);
 			return;
 		}
 	}
@@ -576,7 +576,7 @@ void AFactoryNPCHuman::JoinRepairAsPlayer(URepairProgressComponent* RepairCompon
 	// Broken 상태만 대상으로 삼으므로(FindRepairableInFrontOfCamera) 항상 FullRepair — AI의
 	// AssignMaintenance와 동일하게 매 참여 시점에 반영한다(이미 같은 값이면 덮어써도 무해).
 	RepairComponent->CurrentRepairType = ERepairType::FullRepair;
-	RepairComponent->Server_JoinRepair(this);
+	RepairComponent->JoinRepair(this);
 	JoinedRepairComponent = RepairComponent;
 	SetState(EAgentState::UnderRepair);
 }
@@ -585,7 +585,7 @@ void AFactoryNPCHuman::LeaveRepairAsPlayer()
 {
 	if (URepairProgressComponent* Joined = JoinedRepairComponent)
 	{
-		Joined->Server_LeaveRepair(this);
+		Joined->LeaveRepair(this);
 	}
 	JoinedRepairComponent = nullptr;
 
