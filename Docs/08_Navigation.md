@@ -6,16 +6,12 @@
 
 극한 부하 테스트 중 NavMesh 코스트 기반 자유 이동이 진입각도에 따라 트레이 콜리전에 걸리는 버그가 발견됐고, 실제 대형 자동화 물류창고(아마존 로보틱스, 중국 Geek+/Quicktron류)가 자유 회피가 아니라 웨이포인트 그래프+예약 기반으로 동작한다는 점, 그리고 이 프로젝트의 AI 학습 데이터 생성 목적에 이 방식이 더 부합한다는 점을 근거로 이동 레이어를 둘로 나눴다.
 
-- **NPC(정비 인력)**: 아래 §8-A(NavArea/QueryFilter, 자유 이동 + Detour Crowd 회피)를 그대로 사용. 고장 로봇이 어디서 발생할지 예측 불가능해 자유 이동이 맞다.
+- **NPC(정비 인력)**: 아래 §8-A(자유 이동 + Detour Crowd 회피)를 그대로 사용. 고장 로봇이 어디서 발생할지 예측 불가능해 자유 이동이 맞다.
 - **아틀라스/운송로봇**: 거점 간 이동(선반/트레이/대기실 오가기)은 §8-B(웨이포인트 그래프 + 예약)로 전환. 작업구역 진입(그래프를 벗어난 마지막 접근, FinalHop) 이후에도 물리 이동 자체는 여전히 자유 Nav 제어(§8-A, 엔진 Detour Crowd)를 쓰지만, 좁은 구간에서 RVO가 로컬 미니멈(제자리 흔들림)에 빠지는 문제가 실제로 재현되어(회피 재설계, 아래 "FinalHop 전용 면 트레이스" 참고) §8-B 쪽에 전용 안전망을 추가했다 — RVO는 여유 공간에서의 매끄러운 스무딩 역할로 축소되고, 조밀한 구간의 정지/재개 판단은 이제 §8-B가 담당한다.
 
-## §8-A. NavMesh 코스트 레이어 (NPC 전용 + 아틀라스 작업구역 내부)
+## §8-A. 자유 이동 (NPC 전용 + 아틀라스 작업구역 내부)
 
-### `UNavArea_MainLane` / `UNavArea_SideSpace` / `UNavArea_Critical` (UNavArea 상속)
-- `DefaultCost` 오버라이드만 다르게 설정 (1 / 10 / 100). 정적 페인팅 값 그대로 쓰인다 — 런타임 코스트 조정은 하지 않는다.
-
-### `UNavQueryFilter_Robot` / `UNavQueryFilter_NPC` (UNavigationQueryFilter 상속)
-- 로봇: MainLane 선호 / SideSpace 기피. NPC: 전 구역 동일 코스트.
+> **(2026-07-25) `UNavArea_MainLane`/`SideSpace`/`Critical`, `UNavQueryFilter_Robot`/`NPC` 전부 삭제됨.** 원래 목적은 NavMesh 최단경로가 대각선으로 가로질러 도로의 차량처럼 보이지 않는 문제를 막는 것(정적 코스트 페인팅, `DefaultCost` 1/10/100)이었다 — 하지만 그 문제가 실제로 발생하던 "거점 간 장거리 자유 이동" 자체가 §8-B 웨이포인트 그래프로 대체되며 사라졌다. 남은 자유 이동 구간을 전부 따져봐도: NPC는 `UNavQueryFilter_NPC`가 세 지역 코스트를 전부 1로 덮어써서 애초에 영향을 안 받았고(전 구역 동일 코스트), 로봇은 FinalHop(그래프 이탈 후 마커까지의 짧은 마지막 접근, `FinalHopTraceDistance` 250유닛 안팎)만 영향을 받는데 이 정도 거리에선 대각선 이동이 부자연스러워 보일 여지가 거의 없다. 정적 페인팅이라 실시간 로봇 밀집도를 감지하는 로직도 아니었다(그건 아래 `ACostZoneVolume`의 역할이었고 이미 삭제됨). 사용자 지시(2026-07-25)로 코드/`AFactoryAIController::QueryFilterClass`에 남아있던 참조·레벨의 NavModifierVolume 전부 정리 — `QueryFilterClass` 프로퍼티 자체(범용 `TSubclassOf<UNavigationQueryFilter>`)는 다른 필터를 위해 그대로 유지. 자세한 근거는 `Docs/14_OpenIssues.md` 참고.
 
 > **삭제됨(재검토 후 확정)**: 런타임 혼잡도에 따라 이 NavQueryFilter들의 코스트를 동적으로 올려주던 `ACostZoneVolume`(AActor, 미리 배치되는 풀링 대상)/`AFactoryAIController::ApplyDynamicCongestionCost`를 제거했다. 유일한 등록 주체(`BlockerCount` 증가)였던 `AFactoryTransportRobot::OnBlockedTick`/`OnUnblocked`도 함께 제거 — 이 로봇이 실제로 멈추는 상황은 이미 §8-B의 웨이포인트 예약/`Pause`/재탐색 메커니즘이 처리한다. NPC는 3명뿐이라 애초에 동시다발 congestion 시나리오가 드물었고, 로봇-NPC 간 충돌 회피는 엔진 RVO와 `AFactoryAgentBase`의 안전거리 감지(`RunGraphSegmentTraceCheck`/`RunFinalHopAreaTraceCheck`, `Cast<AFactoryAgentBase>` 기반이라 `AFactoryNPCHuman`도 대상에 포함)가 이미 이중으로 처리하고 있어 삭제로 인한 손실이 없다고 판단했다(`Docs/14_OpenIssues.md` 참고).
 
@@ -35,7 +31,20 @@
 상태 없는 탐색 전용 유틸리티(그래프를 중앙에서 관리하는 매니저가 아님 — 예약 상태는 각 웨이포인트 자신이 들고 있다).
 
 - `FindNearestWaypoint(FVector Location, EActorType AgentType)` — 레벨의 웨이포인트 중 해당 타입이 쓸 수 있는 것 중 최단 거리(단순 최근접 조회 — 현재 호출부 없음, 디버그/향후 용도로 보존).
-- `FindPath(AFactoryNavWaypoint* Start, AFactoryNavWaypoint* Target, AFactoryAgentBase* RequestingAgent, TArray<AFactoryNavWaypoint*>& OutRoute, bool bIgnoreOccupancy = false)` — 점유 중(요청자 자신이 점유한 노드는 예외)이거나 타입이 못 쓰는 노드를 후보에서 제외한 다익스트라. 경로 없으면 false. `bIgnoreOccupancy=true`면 점유 체크를 건너뛴다 — "지금 당장 갈 수 있는지"가 아니라 "점유만 없었다면 위상적으로 도달 가능한지"를 묻는 순수 구조 확인 용도(아래 두 함수가 "점유 경합 vs 진짜 막다른 길"을 구분하는 데 사용).
+- `FindPath(AFactoryNavWaypoint* Start, AFactoryNavWaypoint* Target, AFactoryAgentBase* RequestingAgent, TArray<AFactoryNavWaypoint*>& OutRoute, bool bIgnoreOccupancy = false)` — 점유 중(요청자 자신이 점유한 노드는 예외)이거나 타입이 못 쓰는 노드를 후보에서 제외한 다익스트라. 경로 없으면 false. `bIgnoreOccupancy=true`면 점유 체크를 건너뛴다. **(2026-07-25 신규, 버그 수정 사용자 지시)** 레벨의 웨이포인트가 촘촘한 격자라 목적지까지 총 거리가 동일한 경로가 다수 존재할 때(예: 아래 5칸+오른쪽 5칸의 모든 순서 조합이 동일 거리), 순수 거리 다익스트라는 그중 아무거나 골라 계단식 지그재그가 나올 수 있었다(사용자 관찰). 탐색 상태를 노드 하나가 아니라 `(노드, 직전 노드)` 쌍으로 확장해, 직전 이동 방향과 다른 방향으로 꺾이는 매 지점마다 가상 비용을 더한다(`AMSmartFactoryManager::WaypointTurnPenaltyRatio`, Balance|WaypointNav, 기본 1.5 — 계산식은 아래 2026-07-30 항목 참고) — 방향 전환이 적은 경로가 상대적으로 더 싸지므로 동점 상황에서 긴 직선 구간을 자연히 선호하게 된다.
+
+**(2026-07-30, v1.0.0 성능 정리)** 프론티어를 선형 스캔 배열에서 **이진 힙**으로 바꾸고 비용을 항목에 직접 담았다. 예전엔 최소 비용 상태를 고르려고 매 팝마다 프론티어 전체를 훑으면서 원소마다 `BestCost`(TMap, 키가 `TPair<포인터,포인터>`) 해시 조회를 했고, 간선 완화마다 `AddUnique`의 O(F) 스캔이 또 붙었다. 원래 주석은 "웨이포인트 수가 적어 힙이 불필요"라고 봤는데, **탐색 상태가 노드가 아니라 `(노드, 직전 노드)` 쌍이라 상태 수가 노드 수(425)가 아니라 간선 수(~1,700)에 비례**한다는 점이 그 전제의 오류였다. 중복 방지는 `AddUnique` 대신 **지연 삭제**(팝한 항목의 비용이 기록된 최선값보다 크면 낡은 사본으로 보고 건너뜀)로 처리한다. 결과 경로는 동일하다. 코너를 줄이려고 레벨의 웨이포인트 밀도 자체를 낮추는 방안도 검토했으나 "촘촘한 격자 구조를 바꿀 수 없다"는 제약이 있어(사용자 확인) 알고리즘 쪽에서 해결. ~~**비율 기반인 이유** — 격자 간격이 구간마다 다르고(짧은 곳은 100유닛, 사용자 확인) 고정 페널티를 쓰면 간격이 짧은 구간에서 턴 하나 피하자고 여러 칸을 우회하는 과잉 반응이 나올 수 있어, 지금 밟는 간선 길이에 대한 비율로 바꿨다.~~ → **(2026-07-30 폐기, 사용자 리포트로 역효과 확인)** 비율 방식은 간선 길이가 균일하다는 전제에서만 맞았다. 실제 레벨은 노드 425개에 간선 길이가 제각각(사용자 확인)이라, **같은 "턴 1회"가 진입 간선 길이에 비례해 몇 배씩 달라졌고** 그 결과 총 거리가 같을 때 **턴을 더 많이 하는 경로가 더 싸지는 역전**이 실제로 발생했다:
+
+| | 턴 횟수 | 진입 간선 | 페널티(Ratio=1.5) |
+|---|---|---|---|
+| 경로 A | 1회 | 400유닛 | **600** |
+| 경로 B | **3회** | 100유닛 × 3 | **450** ← 더 쌈 |
+
+"불필요하게 꺾는다"는 사용자 관찰의 직접 원인이었다. 이제 **턴 1회 = 그래프 평균 간선 길이 × `WaypointTurnPenaltyRatio`의 상수**로 고정한다(`EdgeCost = Distance + TurnPenalty`). 어느 턴이든 값이 같아 "방향 전환 횟수 최소화"라는 원래 의도를 정직하게 표현하고, 평균 간선 길이는 `UFactoryWaypointNavigationSubsystem::OnWorldBeginPlay`가 그래프 전체로 1회 계산하므로 레벨 스케일에 자동으로 맞춰진다(기존 Balance 값 `WaypointTurnPenaltyRatio`를 그대로 재사용 — 절대 유닛 값을 감으로 찍을 필요 없음). **남은 한계**: 구역별 간선 밀도 편차가 극단적이면 전역 평균이 한쪽에 불리할 수 있다 — 실제 레벨에서 플레이테스트 후 `WaypointTurnPenaltyRatio` 조정 필요.
+
+**(2026-07-30 신규, 사용자 리포트)** 시작 상태의 진입 방향에 **로봇의 현재 정면**을 넣는다. 예전엔 시작 상태가 `(Start, nullptr)`이라 진입 방향이 없어 **첫 간선의 턴이 항상 무료**였다 — 탐색기 입장에서 "정면으로 그대로 출발"과 "뒤로 180° 돌아 출발"의 비용이 같았다는 뜻이다. 배송로봇은 `ShouldTurnInPlaceBeforeMoving()==true`(제자리 회전 후 이동)라 이게 "작업을 마치고 출발할 때마다 뜬금없이 제자리에서 도는" 증상으로 드러났다. 경로의 `Route[0]`은 "지금 있는 자리" 앵커이고 실제 첫 이동이 `Route[0]→Route[1]` 간선과 일치하므로, 현재 정면을 가상의 진입 방향으로 넣으면 그 판정이 곧 로봇이 실제로 틀어야 하는 각도가 된다.
+
+"턴 여부" 판정도 `AMSmartFactoryManager::WaypointStraightAngleToleranceDegrees`(기본 15도) 이내 방향 차이는 직선으로 봐준다 — 격자가 완전한 직각 배치가 아니라서(사용자 확인) 너무 타이트하게 잡으면 오탐이 잦아진다(**2026-07-30 재확인** — 실제 배치 오차가 5° 미만이고 실 코너는 거의 직각이라, 15° 임계값이 오검출을 낼 각도 구간 자체가 비어 있음을 사용자가 확인했다. 위 "불필요한 꺾임"의 원인 후보에서 배제됨 — 값 유지). `WorldSubsystem`(`UFactoryWaypointNavigationSubsystem`)에 직접 값을 두면 BP 서브클래스 편집이 `GetSubsystem()`에 반영 안 되는 기존 버그가 있어, 이 값들은 `AMSmartFactoryManager`(GameState)에 둔다. — "지금 당장 갈 수 있는지"가 아니라 "점유만 없었다면 위상적으로 도달 가능한지"를 묻는 순수 구조 확인 용도(아래 두 함수가 "점유 경합 vs 진짜 막다른 길"을 구분하는 데 사용).
 - `FindPathFromNearestReachable(FVector Location, AFactoryNavWaypoint* Target, AFactoryAgentBase* RequestingAgent, TArray<AFactoryNavWaypoint*>& OutRoute)` — **출발점** 쪽 견고성. 최근접 웨이포인트 단 하나만 시작점으로 시도하면, 마커 진입 전용(나가는 연결이 없는 "탈출 지점") 노드가 우연히 가장 가까울 때 경로 탐색이 영구 실패한다. 해당 타입이 쓸 수 있는 후보를 정렬해, `FindPath`가 실제로 성공하는 시작점을 찾을 때까지 순서대로 시도한다. 버그 수정(사용자 지시) — 정렬은 단순 거리순이 아니라 `GetDirectionalTier(true)`(항상 **출발지 탐색** — Outbound를 0순위) 기준이다. 레벨 배치상 우연히 Common 백본 노드가 전용 레인보다 마커(현재 위치)에 더 가까우면 공용 백본에서 마커로 바로 붙는 결과가 나올 수 있어, 전용 레인이 하나라도 있고 도달 가능하면 반드시 그쪽을 먼저 쓰도록 강제한다. Common은 전용 레인이 하나도 없거나 전부 도달 불가할 때만 폴백으로 쓰인다.
   - **버그 수정(사용자 지시, 확정 재현)** — 원래는 `IsPureCommon()` 기반 2단계 정렬(Common 여부만 구분)이라 Inbound/Outbound를 동일하게 취급했다. 이 함수는 언제나 "지금 있는 자리에서 그래프로 이탈"하는 목적인데, 근처에 도착용 Inbound가 출발용 Outbound보다 가까우면 Inbound 쪽을 시작점으로 잘못 골랐다(배송로봇이 마커에서 이탈할 때 가까운 Outbound 대신 Inbound/Common을 타는 증상으로 재현, 간헐적이 아니라 확정 발생). `GetDirectionalTier(true)`로 Outbound를 0순위로 강제해 해결.
   - **버그 수정(사용자 리포트)** — 후보 목록에 `Target` 자신이 포함돼 있으면, 앞선 후보가 전부 실패했을 때(Inbound류 막다른 노드가 많을수록 흔함) 루프가 결국 `Target` 자신을 시작점으로 시도해 `FindPath`의 `Start==Target` 트리비얼 케이스가 발동했다 — `Location`이 `Target`과 전혀 무관하게 멀리 떨어져 있어도 "이미 도착"으로 오판해 그래프 전체를 건너뛰고 FinalHop으로 직행하는 버그였다(배송로봇 대기실→트레이 이동에서 거의 100% 재현 보고됨, Waitbound를 대량 추가하며 막다른 노드 비중이 늘어 노출됨). 이제 `FindNearestWaypoint(Location, AgentType) == Target`(실제로 `Location`에 가장 가까운 사용 가능 노드가 `Target` 자신)일 때만 1노드 경로를 허용하고, 그 외에는 `Target`을 후보 목록에서 아예 제외한 뒤 나머지 후보로만 그래프 탐색을 진행한다 — 전부 실패하면 가짜 "이미 도착" 대신 정직하게 실패를 반환해 `WaypointRetryIntervalSeconds` 재시도로 넘어간다.
@@ -46,8 +55,23 @@
 ### 이동 실행 상태머신 — `AFactoryAgentBase` (공용)
 - `TryRequestWaypointRoute(AFactoryNavWaypoint* TargetWaypoint, const FVector& FinalHopTarget)` — `TargetWaypoint`를 명시하면(대기실처럼 목표가 고정 1개뿐인 경우) `FindPathFromNearestReachable`로 시작점만 동적으로 찾는다. `TargetWaypoint`를 `nullptr`로 넘기면(선반/트레이처럼 슬롯마다 목표가 여러 개인 경우) `FindPathToNearestMarkerWaypoint`로 시작점·목표점 양쪽을 전부 `FinalHopTarget`(마커 좌표) 기준으로 동적으로 찾는다. 어느 경로든 성공하면 첫 홉 예약 후 이동 시작.
 - `TryHandleWaypointRouteArrival()` — `OnArrivedAtDestination` 맨 앞에서(`TryHandleIdleZoneArrival`보다도 먼저) 호출. 경로 중간/최종 홉 이동 중이면 다음 단계를 알아서 진행하고 true 반환(호출부는 아무것도 안 함). 웨이포인트 경로가 아예 없었거나 최종 홉까지 전부 끝났으면 false — 호출부가 평소처럼 처리(기존 `TryHandleIdleZoneArrival`/도착 로직이 그대로 이어받음).
-  - **버그 수정(사용자 지시)** — 다음 홉 예약(`TryReserve`)이 경합으로 실패하면, 예전엔 곧장 `AbandonWaypointRouteAndReroute()`(전체 재탐색)를 호출했다. 그런데 지금 막힌 노드 하나 때문에 경로 전체를 처음부터 다시 짜면서, 후보 정렬 로직이 엉뚱하게 먼(심지어 이미 지나온) 노드를 새 시작점으로 채택하는 사고가 실제로 재현됐다(60개 노드 경로 중간 재탐색이 수 홉 전 노드로 되돌아감). 이제 원래 계획했던 **같은 목표 노드를 그대로 유지한 채** 그 자리에서 기다렸다가 `RetryNextHopReservation()`으로 `WaypointRetryIntervalSeconds`(기본 1초)마다 같은 노드 예약만 다시 시도한다 — 다른 후보로 갈아타지 않으므로 엉뚱한 노드로 빠질 여지 자체가 없다. 노드 자체가 무효(레벨 변경 등)일 때만 예외적으로 전체 재탐색.
+  - 다음 홉으로의 실제 전환(예약 확인+이동 명령)은 아래 `TryOccupyCurrentHopAndMove()`로 위임한다.
   - 계속 막혀 있으면(같은 자리에서 기다리는 상태가 오래 지속) 아래 "최후의 안전망"(`BlockedTimer`)이 결국 전체 재탐색으로 넘어간다 — 이 재시도 자체에는 타임아웃이 없다.
+
+### 홉 룩어헤드 예약 + 조기 전환 (사용자 지시, 2026-07-26 — 정지-재가속 완화)
+
+**배경**: 기존엔 그래프 홉 하나에 도착(감속→정지)해야만 "도착 콜백 → 다음 홉 예약 → 재이동"이 시작돼서, 예약 자체가 경합 없이 즉시 성공하는 평상시에도 매 노드마다 로봇이 살짝 멈췄다 재출발하는 것처럼 보였다(사용자 관찰). 원인은 예약 지연이 아니라 "MoveTo가 `MoveAcceptanceRadius`(10유닛)까지 실제로 감속·정지해야 `OnMoveCompleted`가 발생하고, 그래야만 다음 이동 명령이 나가는 구조" 자체다.
+
+**해결 — 두 메커니즘을 함께 도입**(하나만으로는 체감 효과가 거의 없어 반드시 같이 적용):
+- **룩어헤드 예약** — `AFactoryAgentBase::WaypointLookaheadHopCount`(Balance|WaypointNav, 기본 2, 1~5 클램프, 현재 이동 중인 홉 포함)만큼 항상 앞선 홉들의 예약을 미리 확보해둔다. `TryExtendLookaheadReservations()`가 `WaypointReservedUpToIndex`(현재 실제로 쥐고 있는 가장 먼 인덱스)를 목표치까지 한 홉씩 늘려가며, 경합으로 실패하면 그 지점에서 멈추고 `WaypointRetryIntervalSeconds` 간격으로 백그라운드 재시도만 한다 — 지금 이동 중인 홉은 이미 확보돼 있으므로 이 실패가 이동 자체를 막지 않는다.
+- **조기 전환** — `TryEarlyAdvanceGraphHop()`(Tick, 서버 권한, `CurrentState==Moving` 한정)이 매 프레임 목표 홉까지의 거리를 확인해 `WaypointEarlyAdvanceDistance`(Balance|WaypointNav, 기본 150유닛) 이내로 들어오고 다음 홉이 이미 룩어헤드로 확보돼 있으면(`IsOccupiedBy(this)`), 실제로 감속·정지하기 전에 다음 홉으로 이동 명령을 먼저 넘긴다. 새 `MoveTo`가 이전 요청을 대체하는 것은 `AFactoryAIController::OnMoveCompleted`가 이미 `Aborted`를 정상 상황으로 무시하도록 돼 있어 기존 구조와 충돌 없이 들어간다.
+  - **적용 제외** — 다음 홉이 그래프의 마지막 노드가 되는 전환(`WaypointRouteIndex >= PendingWaypointRoute.Num() - 2`)은 조기 전환 대상에서 뺀다. 마지막 노드 진입은 Waitbound 게이팅(짝 로봇 대기 판정)·FinalHop 정밀 좌표 전환과 얽혀있어 반드시 실제 도착 시점에 처리해야 한다 — 이 구간은 지금처럼 그대로 완전 정지 후 전환된다.
+  - Waitbound 대기 중(`bAwaitingWaitboundClearance`)/다음 홉 재시도 대기 중(`bIsWaitingForNextHopReservation`)/제자리 회전 중(`bIsTurningInPlace`)에는 각자 자체 재확인 루프가 있어 조기 전환이 끼어들지 않는다.
+  - **버그 수정(사용자 지시, 간선 길이 게이트)** — `WaypointEarlyAdvanceDistance`를 격자 최소 간격(짧은 곳은 100유닛)보다 크게 잡으면, 지금 밟고 있는 간선(이전 홉→현재 홉) 자체가 그 값보다 짧을 때 이 홉으로 이동을 시작하자마자(실제로는 거의 이동하지 않은 채로) 조기 전환 조건이 곧장 충족돼, 한 틱 안에 여러 홉을 연쇄로 건너뛰며 코너를 씹고 먼 홉으로 사실상 대각선 직행하는 회귀가 생길 수 있었다(웨이포인트 그래프가 애초에 막으려던 문제와 정반대 방향). 지금 밟는 간선 길이(`PendingWaypointRoute[WaypointRouteIndex-1]`↔`WaypointRouteIndex`)가 `WaypointEarlyAdvanceDistance`보다 **길 때만** 조기 전환을 허용하도록 게이트를 추가 — 값을 크게 올려도 짧은 구간(그 값보다 짧은 간선)은 영향받지 않고 자연 도착으로만 처리되며, 그 값보다 긴 구간(주로 긴 직선 통로)에서만 조기 전환이 적용된다. 이 게이트 덕분에 `WaypointEarlyAdvanceDistance`를 격자 간격과 무관하게 자유롭게 키울 수 있다.
+- **홉 진입 단일 진입점** — `TryOccupyCurrentHopAndMove()`가 "도착 직후 다음 홉 전환"과 "조기 전환" 양쪽의 공용 진입점이다. 목표 홉이 이미 룩어헤드로 예약돼 있으면(`IsOccupiedBy(this)`) 재예약 없이 곧장 이동 명령을 내려 지연을 없애고, 아직이면(룩어헤드가 그 홉까지 못 미쳤거나 경합 중) 기존처럼 그 자리에서 기다리며 재시도한다(예전 `RetryNextHopReservation`이 하던 역할을 흡수) — 노드 자체가 무효(레벨 변경 등)일 때만 예외적으로 전체 재탐색.
+- **반납** — `AbandonAnyActiveWaypointRoute()`는 이제 `WaypointRouteIndex`부터 `WaypointReservedUpToIndex`까지 쥐고 있는 노드 전부를 반납한다(룩어헤드로 여러 홉을 동시에 쥐고 있을 수 있으므로, 현재 홉 하나만 반납하던 예전 방식으로는 앞서 확보해둔 홉들이 영구 점유로 남는다).
+
+**의도적으로 남긴 상충관계(혼잡 데이터 활용, 사용자 지시)** — `WaypointLookaheadHopCount`를 키우면 한 로봇이 동시에 쥐는 노드 수가 늘어 다른 로봇의 `FindPath` 후보가 그만큼 줄고, 결과적으로 우회/방향전환 빈도가 늘어날 수 있다. 이 프로젝트가 "AI 학습 데이터 시뮬레이터"임을 감안해 이 상충관계 자체를 억제하지 않고 Balance 값으로 노출해 실험 변수로 남겼다 — 교착 방지(같은 타입은 무기한 대기, 다른 타입 Moving은 즉시 재탐색, `PauseRerouteTimeoutSeconds`, `BlockedTimer` 최후 안전망)는 예약 개수와 무관하게 독립적으로 계속 동작하므로, 값을 높여도 시스템이 멈추지 않고 "대기/재탐색 이벤트가 늘어나는" 형태로만 나타난다. **튜닝 필요** — 기본값(룩어헤드 2, 조기 전환 거리 150유닛)은 감으로 넣은 시작값, 실제 레벨에서 플레이테스트 후 조정 필요.
 - `AbandonWaypointRouteAndReroute()` — 안전거리 감지가 전방에서 고장 로봇을 발견했을 때, 그리고 최후의 안전망(`BlockedTimer`)이 호출. 현재 홉 예약을 반납하고 현재 위치 기준으로 같은 최종 목적지를 다시 탐색한다(막힌 노드는 점유 중이라 자동 제외). 버그 수정(사용자 요청) — 원래 `TravelPhase==TraversingGraph`(그래프 구간)에서만 동작했는데, FinalHop 중 정적 지오메트리에 막히는 경우(두 안전 트레이스 모두 감지 못함)의 유일한 복구 수단이 되도록 FinalHop도 처리 대상에 포함했다 — FinalHop이었으면 `TryRequestWaypointRoute(nullptr, PendingFinalHopTarget)`로 마커 좌표 기준 처음부터 동적 재탐색한다.
 
 ### 목적지별 통합 방식

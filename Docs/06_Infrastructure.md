@@ -73,11 +73,14 @@
   - `ALogisticsItem* TryAcquireItem(EItemType Type)` (대기 중인 해당 타입 물품 하나를 활성화해 반환, 없으면 nullptr)
   - `void ReturnItem(ALogisticsItem* Item)` (다시 숨기고 콜리전 끄고 대기 위치로 복귀)
 
-### `ADockingPoint` (AActor)
-> (2026-07-24, 죽은 코드 정리) `GridIndex`(격자 주소)와 함수 `TryReserve`/`Release`는 삭제됨 — 예약 로직 자체가
-> 웨이포인트 기반 동적 탐색으로 대체돼 잔재만 남아있었다(`Docs/14_OpenIssues.md` 참고). `bOccupied`/
-> `OccupyingAgent`는 Replicated라 RPC 정리와 함께 v1.0.0 직전 정리 예정.
-- 멤버: `bool bOccupied`, `TWeakObjectPtr<AFactoryAgentBase> OccupyingAgent`
+### ~~`ADockingPoint` (AActor)~~ — 클래스 전체 삭제됨 (2026-07-30, v1.0.0 정리)
+> 도킹 지점 개념 자체가 웨이포인트 기반 동적 탐색으로 대체돼, 2026-07-24에 `GridIndex`/`TryReserve`/`Release`가
+> 먼저 삭제되고 `bOccupied`/`OccupyingAgent`(Replicated)만 남아있었다. v1.0.0 정리에서 확인한 결과 이 잔여
+> 두 필드도 **읽는 코드도 쓰는 코드도 없어**, 레벨에 배치돼 있었다면 아무 일도 안 하면서 리플리케이트만
+> 되는 액터였을 것이다(실제 배치 인스턴스는 0개였음). 클래스와 `BP_DockingPoint.uasset`을 함께 삭제했다.
+>
+> 삭제 순서 참고(같은 상황이 또 생길 때) — ① BP 애셋 삭제 → ② 에디터 종료 → ③ C++ 클래스 삭제 + 빌드.
+> 반대로 하면 BP가 부모 클래스를 잃어 에디터 로드 시 에러가 난다.
 
 ### `EZoneMaintenanceState` (enum)
 - `Idle` (조건 모니터링 중), `Active` (NPC 출동·배치 정비 진행 중)
