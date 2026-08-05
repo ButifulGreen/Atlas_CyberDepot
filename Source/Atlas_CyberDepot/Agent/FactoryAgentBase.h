@@ -84,7 +84,7 @@ public:
 	// 액터만 감지 대상이라, 선반 같은 정적 지오메트리에 막히면 Pause조차 안 걸리고 영구 정지할 수 있다
 	// (원인 특정 전 최후의 안전망 — Tick 참고). CurrentState==Moving인데 BlockedThresholdSeconds 넘게
 	// 안 움직이면 이 간격으로 원인을 가리지 않고 강제 재탐색을 반복 시도한다.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Navigation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
 	float BlockedRecoveryRetryIntervalSeconds = 2.f;
 
 	// Docs/04_Agent_AI.md IsEligibleForQuickCheck()이 참조하지만 어디에도 멤버로 정의돼 있지 않아
@@ -134,7 +134,7 @@ public:
 
 	// 버그 수정 — 경로 탐색/첫 홉 예약이 경합으로 실패해도 재시도가 전혀 없어 로봇이 영구 정지하는 문제가
 	// 있었다. 이 간격으로 같은 요청(TargetWaypoint/FinalHopTarget)을 자동 재시도한다.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Navigation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
 	float WaypointRetryIntervalSeconds = 1.f;
 
 	// 버그 수정 — 웨이포인트 경로를 따라 이동 중(TravelPhase==TraversingGraph)일 때 새 이동/배정 요청이
@@ -200,12 +200,55 @@ public:
 	// 떨어져 있어 배송로봇이 먼저 진입하면 뒤따르는 아틀라스가 물리적으로 가로막히는 문제의 해결책).
 	virtual bool CanProceedFromWaitbound() const { return true; }
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Navigation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
 	float WaitboundRecheckIntervalSeconds = 1.f;
+
+	// 사용자 지시(2026-07-26) — 지금 이동 중인 홉 하나만 예약하면 매 홉 도착마다 "도착→다음 홉 예약→
+	// 재이동" 사이클이 돌아 정지-재가속처럼 보인다. 이 값(현재 홉 포함, 1~5)만큼 앞서 미리 예약을
+	// 확보해두면 TryEarlyAdvanceGraphHop이 이미 확보된 홉으로 감속 완료 전에 넘어갈 수 있어 완전정지 없이
+	// 지나간다. 값을 키우면 다른 로봇이 그만큼 더 많은 노드를 우회해야 해서 경로의 방향전환 횟수가
+	// 늘어날 수 있다 — 사용자 지시로 이 상충관계 자체를 혼잡 데이터로 의도적으로 노출한다(Balance로 조정).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "1", ClampMax = "5"))
+	int32 WaypointLookaheadHopCount = 2;
+
+	// 목표 홉까지 이 거리 이내로 들어오고 다음 홉이 이미 예약(위 룩어헤드)돼 있으면, 완전히 도착(감속
+	// 종료)하기 전에 다음 홉으로 이동 명령을 먼저 넘긴다. 그래프 마지막 노드로의 전환(Waitbound 게이팅과
+	// 얽혀있어 반드시 실제 도착 시점에 처리해야 함)에는 적용하지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
+	float WaypointEarlyAdvanceDistance = 150.f;
+
+	// 버그 수정(사용자 지시) — 배송로봇 전용(override로 true). 새 이동 목적지 방향이 현재 정면과 크게
+	// 다르면, 그래프 홉/FinalHop 이동을 바로 시작하지 않고 먼저 제자리에서 목표 각도까지 회전을 마친 뒤
+	// 스스로 이동을 재요청한다(무한궤도 느낌). 기본은 false — 대부분의 에이전트는 기존처럼 즉시 이동.
+	virtual bool ShouldTurnInPlaceBeforeMoving() const { return false; }
+	virtual float GetTurnInPlaceAngleThresholdDegrees() const { return 15.f; }
+	virtual float GetTurnInPlaceAngularSpeedDegrees() const { return 180.f; }
+
+	// AFactoryAIController::RequestMoveWithFilter 맨 앞에서 호출. ShouldTurnInPlaceBeforeMoving()이
+	// false거나 각도 차이가 임계값 이하면 즉시 false 반환(호출부가 평소처럼 MoveTo 진행). 회전이
+	// 필요하면 상태만 세팅하고 true 반환(호출부는 지금 MoveTo를 걸지 않는다) — 회전이 끝나면 Tick이
+	// 알아서 AIController->RequestMoveWithFilter를 다시 호출한다.
+	// bPreciseArrival은 회전이 끝난 뒤 이동을 재요청할 때 원래 요청과 같은 도착 정밀도를 쓰기 위해 보관만 한다.
+	bool TryBeginTurnInPlaceBeforeMoving(const FVector& Destination, class AFactoryAIController* AIController, bool bPreciseArrival);
+
+	// 버그 수정(사용자 지시) — 도착 후 특정 방향(Yaw)을 바라보도록 부드럽게 회전만 한다(후속 이동
+	// 없음). 위 TryBeginTurnInPlaceBeforeMoving과 같은 보간 메커니즘을 재사용하되, 완료 시 이동
+	// 요청을 하지 않는다는 점만 다르다 — 배송로봇이 작업마커 도착 직후 마커의 설정 방향으로 정렬할 때 사용.
+	void BeginTurnInPlaceToFaceRotation(float TargetYaw);
+
+	// 사용자 지시(2026-08-05) — 작업 지점에 도착한 뒤 작업 마커를 바라보게 하는 데 쓴다. 마커에 저장된
+	// 회전값이 아니라 "현재 위치에서 그 지점을 향하는" 각도를 계산하므로, 작업 거리를 바꿔도 항상 마커를
+	// 정면으로 본다. Pitch/Roll은 배제하고 Yaw만 반환.
+	float ComputeYawToFaceLocation(const FVector& TargetLocation) const;
 
 	// AFactoryAIController::OnMoveCompleted가 이동 성공 시 호출. 아틀라스/운송로봇이 override해
 	// 도착 후 행동(TransferItem 등)을 트리거한다. 6단계 오케스트레이션 레이어에서 신규 추가.
 	virtual void OnArrivedAtDestination() {}
+
+	// 사용자 지시(2026-08-05) — 제자리 회전이 목표 각도에 도달한 순간 Tick이 호출한다. 아틀라스가
+	// override해 "대상을 바라본 뒤에" 미뤄둔 그랩 몽타주를 시작하는 데 쓴다. 이동 재요청이 걸린
+	// 회전(TryBeginTurnInPlaceBeforeMoving)에서도 호출되지만, 보류된 작업이 없으면 아무 일도 안 한다.
+	virtual void OnTurnInPlaceCompleted() {}
 
 	// AFactoryAIController가 MaxMoveRetryAttempts를 전부 소진했을 때 호출(진짜 길찾기 불가 — 레벨
 	// NavMesh/지오메트리 문제일 가능성이 높다). 베이스는 웨이포인트 경로 상태만 정리(점유 반납, 재시도
@@ -278,7 +321,7 @@ private:
 	// 즉시)가 공용으로 호출.
 	void PublishReplaySnapshot() const;
 
-	// Docs/10_Benchmark_Replay.md — AI 학습 로그(FTrainingLogEntry) 공용 발행 경로.
+	// Docs/10_Benchmark_Replay.md — AI 학습 로그(FTrainingLogEntry) 공용 발행 경로. 기본형을 만드는
 	// BuildTrainingLogEntry는 위 public 구역에 있고(외부 소비자 참고), 이동 관련 필드
 	// (MoveDestination/SelectedWaypointName)까지 채우는 건 EmitMovementTrainingLog가 담당한다.
 	void EmitTrainingLogEntry(const FTrainingLogEntry& Entry) const;
@@ -290,8 +333,19 @@ private:
 	// 그러면 지금 막힌 노드 하나 때문에 경로 전체를 다시 짜면서 엉뚱하게 먼 후보로 빠질 위험이 있었다
 	// (실제 재현). 대신 원래 계획했던 같은 노드를 그대로 둔 채 이 자리에서 기다렸다가 같은 노드 예약만
 	// 다시 시도한다 — 타임아웃 없이 무기한 대기(아래 플래그로 Tick의 BlockedTimer 안전망에서 제외).
-	void RetryNextHopReservation();
+	// 도착 직후 다음 홉 전환과 조기 전환(TryEarlyAdvanceGraphHop) 양쪽이 공유하는 단일 진입점 — 지금
+	// 목표 홉(WaypointRouteIndex)이 이미 룩어헤드로 예약돼 있으면 곧장 이동, 아니면 예약을 시도한 뒤
+	// 이동한다. 예전엔 이 역할과 "재시도" 역할이 RetryNextHopReservation으로 분리돼 있었는데 룩어헤드
+	// 도입으로 "이미 예약돼 있는지 확인" 분기가 두 호출부 모두에 필요해져 하나로 합쳤다.
+	void TryOccupyCurrentHopAndMove();
 	FTimerHandle NextHopRetryTimerHandle;
+	// WaypointReservedUpToIndex를 WaypointLookaheadHopCount가 허용하는 만큼 앞으로 계속 확장 시도한다
+	// (비차단 — 실패해도 지금 이동 중인 홉은 이미 확보돼 있어 이동은 멈추지 않고, 다음 시도까지 대기).
+	void TryExtendLookaheadReservations();
+	FTimerHandle LookaheadReservationTimerHandle;
+	// 목표 홉에 WaypointEarlyAdvanceDistance 이내로 접근했고 다음 홉이 이미 예약돼 있으면, 자연 도착
+	// (감속 완료+콜백) 전에 다음 홉으로 넘어간다. Tick에서 매 프레임 호출(서버 권한, Moving 상태 한정).
+	void TryEarlyAdvanceGraphHop();
 	// 버그 수정(사용자 지시) — Tick의 BlockedTimer 안전망은 "왜 정지했는지" 모르는 채로 2초 넘게
 	// 안 움직이면 무조건 전체 재탐색을 강제한다. 이 대기(같은 노드가 풀리길 기다리는 중)는 스스로
 	// 무기한 재시도하는 정상 동작인데, 그 안전망이 끼어들면 지금 막힌 노드 대신 엉뚱한 노드로 튀는
@@ -323,6 +377,15 @@ private:
 	FTimerHandle WaitboundRecheckTimerHandle;
 	// Waitbound 노드에서 대기 중인지 — true인 동안은 해당 노드 예약을 반납하지 않는다(다른 로봇 진입 방지).
 	bool bAwaitingWaitboundClearance = false;
+	// TryBeginTurnInPlaceBeforeMoving이 세팅 — true인 동안 Tick이 제자리 회전을 진행하고, BlockedTimer
+	// 안전망(정지 상태로 오인)에서도 제외한다(Waitbound/다음 홉 재시도와 동일한 이유).
+	bool bIsTurningInPlace = false;
+	// true면 회전 완료 시 PendingTurnMoveDestination으로 이동 요청(TryBeginTurnInPlaceBeforeMoving),
+	// false면 회전만 하고 끝(BeginTurnInPlaceToFaceRotation).
+	bool bTurnInPlaceHasPendingMove = false;
+	float PendingTurnTargetYaw = 0.f;
+	FVector PendingTurnMoveDestination = FVector::ZeroVector;
+	bool bPendingTurnMovePreciseArrival = false;
 	// Pause 상태가 얼마나 지속됐는지(그래프 구간 재탐색 타임아웃 판정용) — Pause 진입/해제 시 리셋.
 	float PauseAccumulatedSeconds = 0.f;
 	// 버그 수정 — PendingRetryTargetWaypoint가 nullptr인 게 "마커 기준 동적 탐색 재시도 대기 중"이라는
@@ -340,6 +403,9 @@ private:
 	// 진행 중 경로 상태. 서버 전용 부기 값(리플리케이트 안 함) — CurrentAssignment와 동일한 근거.
 	TArray<TWeakObjectPtr<AFactoryNavWaypoint>> PendingWaypointRoute;
 	int32 WaypointRouteIndex = 0;
+	// TryExtendLookaheadReservations가 관리 — 현재 실제로 예약을 쥐고 있는 가장 먼 인덱스(WaypointRouteIndex
+	// 이상). 룩어헤드가 아직 못 미쳤으면 WaypointRouteIndex와 같다.
+	int32 WaypointReservedUpToIndex = 0;
 	FVector PendingFinalHopTarget = FVector::ZeroVector;
 	EWaypointTravelPhase TravelPhase = EWaypointTravelPhase::None;
 };

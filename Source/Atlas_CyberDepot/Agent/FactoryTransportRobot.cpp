@@ -14,12 +14,22 @@
 #include "EventBus/FactoryEventBusSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "Components/StaticMeshComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
 
 AFactoryTransportRobot::AFactoryTransportRobot()
 {
 	AgentType = EActorType::TransportRobot;
 	RepairComponent = CreateDefaultSubobject<URepairProgressComponent>(TEXT("RepairComponent"));
+
+	// 버그 수정(사용자 지시) — 속도벡터를 그대로 쫓아가는 기본 회전을 끈다. 이제 방향 전환은
+	// AFactoryAgentBase::TryBeginTurnInPlaceBeforeMoving이 전담하는 제자리 회전으로만 일어난다 —
+	// 켜둔 채로 두면 이동 중/회피 중에도 계속 속도벡터를 쫓아가며 돌아 튀는 회전이 재발한다.
+	bUseControllerRotationYaw = false;
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->bOrientRotationToMovement = false;
+	}
 }
 
 void AFactoryTransportRobot::BeginPlay()

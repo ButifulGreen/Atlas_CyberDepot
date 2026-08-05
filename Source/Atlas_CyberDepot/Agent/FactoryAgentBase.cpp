@@ -72,6 +72,36 @@ void AFactoryAgentBase::Tick(float DeltaTime)
 		OnWorkingTick(DeltaTime);
 	}
 
+	// 버그 수정(사용자 지시) — 제자리 회전도 서버 권한 로직(리플리케이트되는 회전이라 클라이언트가
+	// 직접 SetActorRotation하면 서버 값과 충돌한다). 목표 각도까지 다 돌면 보류해뒀던 이동을 재요청한다.
+	if (HasAuthority() && bIsTurningInPlace)
+	{
+		const FRotator CurrentYawOnly(0.f, GetActorRotation().Yaw, 0.f);
+		const FRotator TargetYawOnly(0.f, PendingTurnTargetYaw, 0.f);
+		const FRotator NewRotation = FMath::RInterpConstantTo(CurrentYawOnly, TargetYawOnly, DeltaTime, GetTurnInPlaceAngularSpeedDegrees());
+		SetActorRotation(NewRotation);
+
+		if (NewRotation.Equals(TargetYawOnly, 0.5f))
+		{
+			bIsTurningInPlace = false;
+			if (bTurnInPlaceHasPendingMove)
+			{
+				if (AFactoryAIController* AIController = Cast<AFactoryAIController>(GetController()))
+				{
+					AIController->RequestMoveWithFilter(PendingTurnMoveDestination, bPendingTurnMovePreciseArrival);
+				}
+			}
+
+			OnTurnInPlaceCompleted();
+		}
+	}
+
+	// 웨이포인트 그래프 구간 조기 전환 — 서버 권한 로직(예약/이동 명령 모두 서버 전용 부기 값).
+	if (HasAuthority() && CurrentState == EAgentState::Moving)
+	{
+		TryEarlyAdvanceGraphHop();
+	}
+
 	// 정적 지오메트리 정지 감지(최후의 안전망)는 서버 권한 로직이라 서버에서만 수행한다.
 	// Pause(안전거리/FinalHop 트레이스로 대기 중)도 Moving과 함께 대상에 포함 — 정지 이유가 다를 뿐
 	// 여전히 "이동 의도가 있는데 못 가는 중"이라 같은 판정을 받아야 한다.
@@ -102,9 +132,9 @@ void AFactoryAgentBase::Tick(float DeltaTime)
 		// 버그 수정(사용자 지시) — Waitbound 대기(bAwaitingWaitboundClearance)와 다음 홉 재시도 대기
 		// (bIsWaitingForNextHopReservation)는 스스로 무기한 재시도하는 정상적인 대기 상태인데, 이
 		// 안전망이 2초마다 끼어들어 강제로 재탐색을 시켜버리면 그 두 메커니즘이 지키려던 "같은 자리에서
-		// 계속 기다리기"가 깨지고 엉뚱한 노드로 튀는 문제가 재발한다(혼잡 구간에서 실제 재현) — 둘 다
-		// 제외한다.
-		if (CurrentState == EAgentState::Moving && !bAwaitingWaitboundClearance && !bIsWaitingForNextHopReservation &&
+		// 계속 기다리기"가 깨지고 엉뚱한 노드로 튀는 문제가 재발한다(혼잡 구간에서 실제 재현) — 셋 다
+		// 제외한다(제자리 회전 중도 같은 이유로 추가 — 회전만 하고 아직 MoveTo를 안 걸었을 뿐 정지가 아니다).
+		if (CurrentState == EAgentState::Moving && !bAwaitingWaitboundClearance && !bIsWaitingForNextHopReservation && !bIsTurningInPlace &&
 			BlockedTimer - LastBlockedRecoveryAttemptSeconds >= BlockedRecoveryRetryIntervalSeconds)
 		{
 			LastBlockedRecoveryAttemptSeconds = BlockedTimer;
@@ -113,6 +143,55 @@ void AFactoryAgentBase::Tick(float DeltaTime)
 			AbandonWaypointRouteAndReroute();
 		}
 	}
+}
+
+bool AFactoryAgentBase::TryBeginTurnInPlaceBeforeMoving(const FVector& Destination, AFactoryAIController* AIController, bool bPreciseArrival)
+{
+	if (!ShouldTurnInPlaceBeforeMoving())
+	{
+		return false;
+	}
+
+	const FVector ToTargetFlat = (Destination - GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+	if (ToTargetFlat.SizeSquared() < KINDA_SMALL_NUMBER)
+	{
+		// 목적지가 사실상 지금 위치와 같으면 향할 방향 자체가 없다 — 회전 없이 그대로 이동 진행.
+		return false;
+	}
+
+	const float TargetYaw = ToTargetFlat.Rotation().Yaw;
+	const float AngleDelta = FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, TargetYaw));
+	if (AngleDelta <= GetTurnInPlaceAngleThresholdDegrees())
+	{
+		return false;
+	}
+
+	bIsTurningInPlace = true;
+	bTurnInPlaceHasPendingMove = true;
+	PendingTurnTargetYaw = TargetYaw;
+	PendingTurnMoveDestination = Destination;
+	bPendingTurnMovePreciseArrival = bPreciseArrival;
+	return true;
+}
+
+float AFactoryAgentBase::ComputeYawToFaceLocation(const FVector& TargetLocation) const
+{
+	const FVector ToTargetFlat = (TargetLocation - GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+	if (ToTargetFlat.SizeSquared() <= KINDA_SMALL_NUMBER)
+	{
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 바라볼 각도 계산 실패 — 목표(%s)가 수평상 현재 위치와 겹침. 현재 각도 유지"),
+			*DisplayName, *TargetLocation.ToString());
+		return GetActorRotation().Yaw;
+	}
+
+	return ToTargetFlat.Rotation().Yaw;
+}
+
+void AFactoryAgentBase::BeginTurnInPlaceToFaceRotation(float TargetYaw)
+{
+	bIsTurningInPlace = true;
+	bTurnInPlaceHasPendingMove = false;
+	PendingTurnTargetYaw = TargetYaw;
 }
 
 void AFactoryAgentBase::BeginPlay()
@@ -273,16 +352,26 @@ UFactoryWaypointNavigationSubsystem* AFactoryAgentBase::GetWaypointNavSubsystem(
 
 void AFactoryAgentBase::AbandonAnyActiveWaypointRoute()
 {
-	if (TravelPhase == EWaypointTravelPhase::TraversingGraph && PendingWaypointRoute.IsValidIndex(WaypointRouteIndex))
+	// 버그 수정(룩어헤드 도입) — 예전엔 WaypointRouteIndex 노드 하나만 쥐고 있었지만, 지금은
+	// WaypointLookaheadHopCount에 따라 WaypointReservedUpToIndex까지 여러 홉을 동시에 예약해둘 수 있다.
+	// 전부 반납하지 않으면 앞서 확보해둔 홉들이 영구히 "점유됨"으로 남아 다른 로봇의 경로 탐색을 막는다.
+	if (TravelPhase == EWaypointTravelPhase::TraversingGraph)
 	{
-		if (AFactoryNavWaypoint* HeldNode = PendingWaypointRoute[WaypointRouteIndex].Get())
+		for (int32 Index = WaypointRouteIndex; Index <= WaypointReservedUpToIndex; ++Index)
 		{
-			HeldNode->Release(this);
+			if (PendingWaypointRoute.IsValidIndex(Index))
+			{
+				if (AFactoryNavWaypoint* HeldNode = PendingWaypointRoute[Index].Get())
+				{
+					HeldNode->Release(this);
+				}
+			}
 		}
 	}
 
 	PendingWaypointRoute.Reset();
 	WaypointRouteIndex = 0;
+	WaypointReservedUpToIndex = 0;
 	TravelPhase = EWaypointTravelPhase::None;
 	// 새 요청은 이전에 걸려있던 자동 재시도를 대체한다(안 그러면 오래된 재시도가 나중에 엉뚱하게 발동할 수 있음).
 	GetWorldTimerManager().ClearTimer(WaypointRetryTimerHandle);
@@ -294,6 +383,8 @@ void AFactoryAgentBase::AbandonAnyActiveWaypointRoute()
 	// 다음 홉 예약 재시도 대기 중이었다면 그것도 정리 — 안 그러면 이미 무효해진 인덱스를 나중에 참조한다.
 	GetWorldTimerManager().ClearTimer(NextHopRetryTimerHandle);
 	bIsWaitingForNextHopReservation = false;
+	// 룩어헤드 확장 재시도도 동일하게 정리.
+	GetWorldTimerManager().ClearTimer(LookaheadReservationTimerHandle);
 
 	// Pause 지속시간 누적도 완전히 새로운 이동 의도로 초기화한다 — 뒤이어 호출되는 TryRequestWaypointRoute의
 	// SetState(Moving)이 CurrentState==Pause였더라도 정상적으로 벗어나게 한다.
@@ -351,7 +442,8 @@ bool AFactoryAgentBase::TryRequestWaypointRoute(AFactoryNavWaypoint* TargetWaypo
 		WaypointRouteIndex = 0;
 		SetState(EAgentState::Moving);
 		EmitMovementTrainingLog(PendingFinalHopTarget, ResolvedTarget);
-		AIController->RequestMoveWithFilter(PendingFinalHopTarget);
+		// 최종 홉 = 실제로 멈춰서 작업하는 지점이므로 정밀 도착 판정.
+		AIController->RequestMoveWithFilter(PendingFinalHopTarget, /*bPreciseArrival=*/true);
 		return true;
 	}
 
@@ -373,9 +465,13 @@ bool AFactoryAgentBase::TryRequestWaypointRoute(AFactoryNavWaypoint* TargetWaypo
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Nav] %s 경로 확정(%d개 노드) — %s → ... → %s, 첫 홉 %s로 이동 시작"),
 		*DisplayName, PendingWaypointRoute.Num(), *StartWaypoint->GetName(), *ResolvedTarget->GetName(), *FirstHop->GetName());
 	TravelPhase = EWaypointTravelPhase::TraversingGraph;
+	WaypointReservedUpToIndex = WaypointRouteIndex;
 	SetState(EAgentState::Moving);
 	EmitMovementTrainingLog(FirstHop->GetActorLocation(), FirstHop);
 	AIController->RequestMoveWithFilter(FirstHop->GetActorLocation());
+	// 룩어헤드 — 첫 홉 이동을 시작한 김에 WaypointLookaheadHopCount가 허용하는 만큼 다음 홉들도 미리
+	// 예약을 시도해둔다(실패해도 첫 홉 이동엔 지장 없음, 백그라운드에서 계속 재시도).
+	TryExtendLookaheadReservations();
 	return true;
 }
 
@@ -453,22 +549,37 @@ bool AFactoryAgentBase::TryHandleWaypointRouteArrival()
 		if (AIController)
 		{
 			EmitMovementTrainingLog(PendingFinalHopTarget, nullptr);
-			AIController->RequestMoveWithFilter(PendingFinalHopTarget);
+			AIController->RequestMoveWithFilter(PendingFinalHopTarget, /*bPreciseArrival=*/true);
 		}
 		return true;
 	}
 
 	++WaypointRouteIndex;
-	AFactoryNavWaypoint* NextNode = PendingWaypointRoute[WaypointRouteIndex].Get();
-	if (!NextNode)
+	TryOccupyCurrentHopAndMove();
+	return true;
+}
+
+void AFactoryAgentBase::TryOccupyCurrentHopAndMove()
+{
+	if (TravelPhase != EWaypointTravelPhase::TraversingGraph || !PendingWaypointRoute.IsValidIndex(WaypointRouteIndex))
 	{
-		// 노드 자체가 유효하지 않으면(레벨 변경 등) 기다려도 소용없다 — 전체 재탐색만이 답이다.
-		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Nav] %s 다음 홉 노드가 유효하지 않음 — 현재 위치 기준 재탐색"), *DisplayName);
-		AbandonWaypointRouteAndReroute();
-		return true;
+		bIsWaitingForNextHopReservation = false;
+		return;
 	}
 
-	if (!NextNode->TryReserve(this))
+	AFactoryNavWaypoint* TargetNode = PendingWaypointRoute[WaypointRouteIndex].Get();
+	if (!TargetNode)
+	{
+		// 노드 자체가 유효하지 않으면(레벨 변경 등) 기다려도 소용없다 — 전체 재탐색만이 답이다.
+		bIsWaitingForNextHopReservation = false;
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Nav] %s 다음 홉 노드가 유효하지 않음 — 현재 위치 기준 재탐색"), *DisplayName);
+		AbandonWaypointRouteAndReroute();
+		return;
+	}
+
+	// 룩어헤드(TryExtendLookaheadReservations)가 이미 이 홉을 확보해둔 경우 IsOccupiedBy(this)가 true라
+	// 재예약 없이 곧장 이동한다 — 이게 바로 "도착 즉시 예약"의 지연을 없애는 지점이다.
+	if (!TargetNode->IsOccupiedBy(this) && !TargetNode->TryReserve(this))
 	{
 		// 버그 수정(사용자 지시) — 예전엔 예약 실패 즉시 전체 재탐색을 했는데, 지금 막힌 이 노드 하나
 		// 때문에 경로 전체를 처음부터 다시 짜면서 엉뚱하게 먼 후보로 빠질 수 있었다(실제 재현 — 60개
@@ -477,51 +588,100 @@ bool AFactoryAgentBase::TryHandleWaypointRouteArrival()
 		// 타임아웃 없이 무기한 대기(Tick의 BlockedTimer 안전망은 아래 플래그로 이 대기를 건드리지 않음).
 		bIsWaitingForNextHopReservation = true;
 		UE_LOG(LogFactoryDispatch, Log, TEXT("[Nav] %s 다음 홉(%s) 예약 실패(경합) — 같은 목표로 %.1f초 후 재시도"),
-			*DisplayName, *NextNode->GetName(), WaypointRetryIntervalSeconds);
-		GetWorldTimerManager().SetTimer(NextHopRetryTimerHandle, this, &AFactoryAgentBase::RetryNextHopReservation, WaypointRetryIntervalSeconds, false);
-		return true;
-	}
-
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Nav] %s 다음 홉(%d/%d) %s로 이동"),
-		*DisplayName, WaypointRouteIndex, PendingWaypointRoute.Num() - 1, *NextNode->GetName());
-	if (AIController)
-	{
-		EmitMovementTrainingLog(NextNode->GetActorLocation(), NextNode);
-		AIController->RequestMoveWithFilter(NextNode->GetActorLocation());
-	}
-	return true;
-}
-
-void AFactoryAgentBase::RetryNextHopReservation()
-{
-	if (TravelPhase != EWaypointTravelPhase::TraversingGraph || !PendingWaypointRoute.IsValidIndex(WaypointRouteIndex))
-	{
-		bIsWaitingForNextHopReservation = false;
-		return;
-	}
-
-	AFactoryNavWaypoint* NextNode = PendingWaypointRoute[WaypointRouteIndex].Get();
-	if (!NextNode)
-	{
-		bIsWaitingForNextHopReservation = false;
-		AbandonWaypointRouteAndReroute();
-		return;
-	}
-
-	if (!NextNode->TryReserve(this))
-	{
-		GetWorldTimerManager().SetTimer(NextHopRetryTimerHandle, this, &AFactoryAgentBase::RetryNextHopReservation, WaypointRetryIntervalSeconds, false);
+			*DisplayName, *TargetNode->GetName(), WaypointRetryIntervalSeconds);
+		GetWorldTimerManager().SetTimer(NextHopRetryTimerHandle, this, &AFactoryAgentBase::TryOccupyCurrentHopAndMove, WaypointRetryIntervalSeconds, false);
 		return;
 	}
 
 	bIsWaitingForNextHopReservation = false;
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Nav] %s 다음 홉(%d/%d) %s로 이동(대기 후 재시도 성공)"),
-		*DisplayName, WaypointRouteIndex, PendingWaypointRoute.Num() - 1, *NextNode->GetName());
+	WaypointReservedUpToIndex = FMath::Max(WaypointReservedUpToIndex, WaypointRouteIndex);
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[Nav] %s 다음 홉(%d/%d) %s로 이동"),
+		*DisplayName, WaypointRouteIndex, PendingWaypointRoute.Num() - 1, *TargetNode->GetName());
 	if (AFactoryAIController* AIController = Cast<AFactoryAIController>(GetController()))
 	{
-		EmitMovementTrainingLog(NextNode->GetActorLocation(), NextNode);
-		AIController->RequestMoveWithFilter(NextNode->GetActorLocation());
+		EmitMovementTrainingLog(TargetNode->GetActorLocation(), TargetNode);
+		AIController->RequestMoveWithFilter(TargetNode->GetActorLocation());
 	}
+
+	// 룩어헤드 프론티어를 계속 앞으로 확장(비차단) — 지금 이동은 이미 확보된 홉으로 시작했으므로 여기서
+	// 실패해도 지장 없다.
+	TryExtendLookaheadReservations();
+}
+
+void AFactoryAgentBase::TryExtendLookaheadReservations()
+{
+	if (TravelPhase != EWaypointTravelPhase::TraversingGraph)
+	{
+		return;
+	}
+
+	GetWorldTimerManager().ClearTimer(LookaheadReservationTimerHandle);
+
+	const int32 TargetMaxIndex = FMath::Min(WaypointRouteIndex + FMath::Max(WaypointLookaheadHopCount, 1) - 1, PendingWaypointRoute.Num() - 1);
+	while (WaypointReservedUpToIndex < TargetMaxIndex)
+	{
+		const int32 NextIndex = WaypointReservedUpToIndex + 1;
+		AFactoryNavWaypoint* Node = PendingWaypointRoute.IsValidIndex(NextIndex) ? PendingWaypointRoute[NextIndex].Get() : nullptr;
+		if (!Node || !Node->TryReserve(this))
+		{
+			// 지금 당장은 더 못 늘림 — 나중에 다시 시도한다. 이동 자체는 이미 확보된 홉(WaypointRouteIndex)
+			// 기준으로 계속 진행 중이라 이 실패가 이동을 막지 않는다.
+			GetWorldTimerManager().SetTimer(LookaheadReservationTimerHandle, this, &AFactoryAgentBase::TryExtendLookaheadReservations, WaypointRetryIntervalSeconds, false);
+			return;
+		}
+		WaypointReservedUpToIndex = NextIndex;
+	}
+}
+
+void AFactoryAgentBase::TryEarlyAdvanceGraphHop()
+{
+	// 조기 전환은 "평소처럼 이동 중"인 경우로만 한정 — Waitbound 대기/다음 홉 재시도 대기/제자리 회전 중은
+	// 각자 자체 재확인 루프가 있어 여기서 끼어들면 그 루프가 지키려던 상태가 깨진다.
+	if (TravelPhase != EWaypointTravelPhase::TraversingGraph || CurrentState != EAgentState::Moving ||
+		bAwaitingWaitboundClearance || bIsWaitingForNextHopReservation || bIsTurningInPlace)
+	{
+		return;
+	}
+
+	// 다음 홉이 그래프 마지막 노드가 되는 전환은 대상에서 제외한다 — 그 전환은 Waitbound 게이팅/FinalHop
+	// 정밀 좌표 전환과 얽혀있어(짝 로봇 대기 판정 등) 반드시 실제 도착 시점에 처리해야 한다.
+	if (WaypointRouteIndex >= PendingWaypointRoute.Num() - 2)
+	{
+		return;
+	}
+
+	AFactoryNavWaypoint* CurrentNode = PendingWaypointRoute[WaypointRouteIndex].Get();
+	AFactoryNavWaypoint* NextNode = PendingWaypointRoute[WaypointRouteIndex + 1].Get();
+	if (!CurrentNode || !NextNode || !NextNode->IsOccupiedBy(this))
+	{
+		// 다음 홉이 아직 룩어헤드로 확보되지 않았으면(경합 등) 조기 전환하지 않고 자연 도착(도착 콜백)에 맡긴다.
+		return;
+	}
+
+	// 버그 수정(사용자 지시) — WaypointEarlyAdvanceDistance를 격자 최소 간격(짧은 곳은 100유닛)보다 크게
+	// 잡으면, 지금 밟고 있는 간선(이전 홉→현재 홉) 자체가 그 값보다 짧은 구간에서는 이 홉으로 이동을
+	// 시작하자마자(실제로는 거의 이동하지 않은 채로) 조기 전환 조건이 곧장 충족돼 여러 홉을 한 틱 안에
+	// 연쇄로 건너뛸 수 있다 — 코너를 씹고 먼 홉으로 사실상 대각선 직행하는 회귀(웨이포인트 그래프가
+	// 애초에 막으려던 문제와 정반대 방향, `08_Navigation.md` §8-B 참고). 지금 밟는 간선 길이가
+	// WaypointEarlyAdvanceDistance보다 길 때만 조기 전환을 허용한다 — 값을 크게 올려도 짧은 구간은
+	// 영향받지 않고 그 값보다 긴 구간(주로 긴 직선 통로)에서만 적용된다.
+	const AFactoryNavWaypoint* PreviousNode = PendingWaypointRoute.IsValidIndex(WaypointRouteIndex - 1)
+		? PendingWaypointRoute[WaypointRouteIndex - 1].Get()
+		: nullptr;
+	if (!PreviousNode || FVector::Dist(PreviousNode->GetActorLocation(), CurrentNode->GetActorLocation()) <= WaypointEarlyAdvanceDistance)
+	{
+		return;
+	}
+
+	if (FVector::DistSquared(GetActorLocation(), CurrentNode->GetActorLocation()) > FMath::Square(WaypointEarlyAdvanceDistance))
+	{
+		return;
+	}
+
+	// 지나칠 노드는 여기서 반납해 뒤따르는 로봇이 바로 쓸 수 있게 한다(도착 즉시 반납 규칙과 동일).
+	CurrentNode->Release(this);
+	++WaypointRouteIndex;
+	TryOccupyCurrentHopAndMove();
 }
 
 void AFactoryAgentBase::RecheckWaitboundClearance()
@@ -557,7 +717,7 @@ void AFactoryAgentBase::RecheckWaitboundClearance()
 	if (AIController)
 	{
 		EmitMovementTrainingLog(PendingFinalHopTarget, nullptr);
-		AIController->RequestMoveWithFilter(PendingFinalHopTarget);
+		AIController->RequestMoveWithFilter(PendingFinalHopTarget, /*bPreciseArrival=*/true);
 	}
 }
 
