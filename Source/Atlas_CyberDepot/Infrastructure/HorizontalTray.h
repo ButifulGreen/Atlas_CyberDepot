@@ -60,22 +60,22 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Work Position")
 	TObjectPtr<USceneComponent> ItemEndMarker;
 
-	// 마커 기준 작업 위치 = 정면축(Forward) 오프셋(Distance) + 좌우축(Right) 오프셋(LateralOffset).
-	// 버그 수정 — 원래 정면축 거리 하나뿐이라 아틀라스/배송로봇이 좌우로 벌어질 방법이 없었다. 둘이
-	// 같은 축 선상에 너무 가깝게 위치하면 내비게이션 충돌 회피가 끼어들어 로봇이 정확한 목표 지점에
-	// 도달하지 못하고(Blocked 재시도) 도착 판정 자체가 간헐적으로 안 나는 문제가 있었다 — 좌우 오프셋으로
-	// 서로 자리를 벌려 물리적 간섭을 줄인다. Docs에 없는 구현값 — 레벨 제작 후 실측 조정 필요.
+	// 마커 기준 작업 위치 = 정면축(Forward) 거리 하나로만 결정한다.
+	// 사용자 지시(2026-08-05) — 한때 좌우축(Right) 오프셋 프로퍼티가 함께 있었으나, 그 값이 들어가는 순간
+	// ItemEndMarker·아틀라스·배송로봇 세 점이 일직선에서 벗어난다(실제로 레벨 인스턴스에 100이 걸려 있었음).
+	// 작업 지점은 항상 마커 정면 한 축 위에 있어야 하므로 좌우축 자체를 제거해 구조적으로 보장한다.
+	// Docs에 없는 구현값 — 레벨 제작 후 실측 조정 필요.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition")
 	float AtlasWorkDistance = 150.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition")
-	float AtlasWorkLateralOffset = 0.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition")
 	float TransportRobotWorkDistance = 300.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition")
-	float TransportRobotWorkLateralOffset = 0.f;
+	// 사용자 지시(2026-08-05) — 트레이엔 작업 지점을 나타내는 실제 컴포넌트가 없다(ItemEndMarker에서
+	// 계산으로 뽑는다). 그래서 레벨에서 눈으로 확인할 방법이 없어, 웨이포인트와 같은 방식의 디버그
+	// 드로우를 붙인다. 트레이 수는 적어 웨이포인트처럼 별도 타이머를 둘 필요 없이 기존 Tick에서 그린다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Debug")
+	bool bShowDebugVisualization = true;
 
 	FVector GetAtlasWorkLocation() const;
 	FVector GetTransportRobotWorkLocation() const;
@@ -94,12 +94,14 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void Tick(float DeltaTime) override;
-
-protected:
 	virtual void BeginPlay() override;
 
 private:
-	FVector ComputeWorkLocation(float DepthOffset, float LateralOffset) const;
+	FVector ComputeWorkLocation(float DepthOffset) const;
+
+	// ItemEndMarker(흰색) + 아틀라스 작업 지점(파랑) + 배송로봇 작업 지점(빨강)을 그린다. 각 지점이
+	// 점유 중이면 웨이포인트와 동일하게 초록으로 바뀐다.
+	void DrawWorkLocationDebug() const;
 
 	// Docs에 없는 구현값: 컨베이어 이동 속도
 	UPROPERTY(EditAnywhere)
