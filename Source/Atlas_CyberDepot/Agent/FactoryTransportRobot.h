@@ -65,6 +65,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkZone")
 	float TrayZoneRetryIntervalSeconds = 1.f;
 
+	// 버그 수정(사용자 지시) — 무한궤도처럼 제자리 회전 후 이동. 이 각도(도) 이상 방향이 바뀔 때만
+	// 회전 단계를 거치고, 그 이하는 기존처럼 즉시 이동(사소한 보정까지 매번 멈춰 도는 건 부자연스럽다).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Movement")
+	float TurnInPlaceAngleThreshold = 15.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Movement")
+	float TurnInPlaceAngularSpeed = 180.f;
+
 	virtual bool IsMaintenanceDue() const override;
 	virtual float GetOperationRatio() const override;
 	virtual int32 GetOperationCount() const override { return OperationCount; }
@@ -83,6 +91,11 @@ public:
 	// 아틀라스가 물리적으로 가로막힌다. Waitbound에서 짝 아틀라스가 먼저 도착(Working)했는지 확인한 뒤에만
 	// 마커로 진입한다.
 	virtual bool CanProceedFromWaitbound() const override;
+	// 버그 수정(사용자 지시) — 이 로봇만 제자리 회전 후 이동(TurnInPlaceAngleThreshold/AngularSpeed 사용).
+	virtual bool ShouldTurnInPlaceBeforeMoving() const override { return true; }
+
+	virtual float GetTurnInPlaceAngleThresholdDegrees() const override { return TurnInPlaceAngleThreshold; }
+	virtual float GetTurnInPlaceAngularSpeedDegrees() const override { return TurnInPlaceAngularSpeed; }
 	// 짝 아틀라스가 정비 중인 NPC 때문에 다른 선반칸으로 재할당됐을 때 같이 갱신한다(같은 트립이니
 	// 물리적으로 같은 칸에서 만나야 핸드오프가 성립한다). 이미 그 칸으로 이동/도착해 있었다면 새 칸으로
 	// 다시 이동시킨다.

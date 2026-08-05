@@ -83,11 +83,23 @@ void AFactoryAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFo
 
 void AFactoryAIController::RetryLastMove()
 {
-	RequestMoveWithFilter(LastRequestedDestination);
+	RequestMoveWithFilter(LastRequestedDestination, bLastRequestedPreciseArrival);
 }
 
-void AFactoryAIController::RequestMoveWithFilter(const FVector& Destination)
+void AFactoryAIController::RequestMoveWithFilter(const FVector& Destination, bool bPreciseArrival)
 {
+	// 버그 수정(사용자 지시) — 배송로봇처럼 제자리 회전이 필요한 에이전트는 여기서 가로채 회전부터
+	// 마친다. 회전이 시작됐으면(true) MoveTo를 지금 걸지 않고 반환 — 회전이 끝나면 Agent의 Tick이
+	// 이 함수를 다시 호출한다. 대부분의 에이전트(NPC/아틀라스)는 ShouldTurnInPlaceBeforeMoving()이
+	// 기본 false라 항상 즉시 false를 반환해 기존 동작 그대로다.
+	if (AFactoryAgentBase* Agent = Cast<AFactoryAgentBase>(GetPawn()))
+	{
+		if (Agent->TryBeginTurnInPlaceBeforeMoving(Destination, this, bPreciseArrival))
+		{
+			return;
+		}
+	}
+
 	// 새 목적지면 재시도 카운트를 리셋한다 — RetryLastMove가 같은 목적지로 다시 부를 때는
 	// (LastRequestedDestination과 동일) 리셋하지 않아 OnMoveCompleted가 늘린 카운트가 유지된다.
 	if (!Destination.Equals(LastRequestedDestination))
@@ -95,9 +107,16 @@ void AFactoryAIController::RequestMoveWithFilter(const FVector& Destination)
 		MoveFailureRetryCount = 0;
 	}
 	LastRequestedDestination = Destination;
+	bLastRequestedPreciseArrival = bPreciseArrival;
 
 	FAIMoveRequest MoveRequest(Destination);
-	MoveRequest.SetNavigationFilter(QueryFilterClass);
+	// 버그 수정(사용자 지시) — 캡슐/목표 반경을 도착 판정에서 제외해, 로봇 중심이 실제로 목표 지점
+	// 근처까지 와야만 도착으로 인정한다(엔진 기본은 캡슐 반경을 포함해 몸 일부만 걸쳐도 도착 처리했다).
+	// 사용자 지시(2026-08-05) — 실제로 멈춰 작업하는 최종 홉만 PreciseMoveAcceptanceRadius로 조인다.
+	const float AcceptanceRadius = bPreciseArrival ? PreciseMoveAcceptanceRadius : MoveAcceptanceRadius;
+	MoveRequest.SetAcceptanceRadius(AcceptanceRadius);
+	MoveRequest.SetReachTestIncludesAgentRadius(false);
+	MoveRequest.SetReachTestIncludesGoalRadius(false);
 	const FPathFollowingRequestResult Result = MoveTo(MoveRequest);
 
 	// 버그 수정(사용자 리포트) — MoveTo()의 동기 결과를 지금까지 아무도 확인하지 않아서, 요청 자체가
@@ -105,10 +124,10 @@ void AFactoryAIController::RequestMoveWithFilter(const FVector& Destination)
 	// 아무 일도 일어나지 않았다. 정비 참여는 도착 판정 없이 배정 시점에 즉시 처리되므로, 이동이 이렇게
 	// 조용히 실패해도 상태머신(Idle→UnderRepair→Idle)은 정상처럼 계속 돌아가 눈치채기 어려웠다 — 성공/실패
 	// 무관하게 항상 결과를 남겨 "요청은 성공했는데 실제로는 안 움직이는" 케이스와 구분한다.
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] RequestMoveWithFilter — MoveTo 결과 Code=%d, PathFollowingStatus=%d, 목적지=%s"),
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] RequestMoveWithFilter — MoveTo 결과 Code=%d, PathFollowingStatus=%d, 목적지=%s, 도착반경=%.1f%s"),
 		*GetPawnDisplayName(GetPawn()), static_cast<int32>(Result.Code),
 		GetPathFollowingComponent() ? static_cast<int32>(GetPathFollowingComponent()->GetStatus()) : -1,
-		*Destination.ToString());
+		*Destination.ToString(), AcceptanceRadius, bPreciseArrival ? TEXT("(정밀)") : TEXT(""));
 }
 
 void AFactoryAIController::SetAvoidanceIgnoreActor(AActor* TargetActor, bool bIgnore)
