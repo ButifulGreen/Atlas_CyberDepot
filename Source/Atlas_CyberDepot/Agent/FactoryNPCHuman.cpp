@@ -13,6 +13,7 @@
 #include "GameFramework/PlayerController.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Blueprint/UserWidget.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/OverlapResult.h"
@@ -21,6 +22,14 @@
 AFactoryNPCHuman::AFactoryNPCHuman()
 {
 	AgentType = EActorType::NPCHuman;
+
+	// 버그 수정(사용자 지시) — 방향 전환 시 텔레포트하듯 순간 회전하던 것을 보간 회전으로 교체.
+	bUseControllerRotationYaw = false;
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->bOrientRotationToMovement = true;
+		Movement->RotationRate = FRotator(0.f, TurnRotationRate, 0.f);
+	}
 }
 
 void AFactoryNPCHuman::StartPatrol()
@@ -216,6 +225,9 @@ void AFactoryNPCHuman::UnPossessed()
 {
 	GetWorldTimerManager().ClearTimer(RepairStatusDebugTimerHandle);
 
+	// 버그 수정(사용자 지시) — Shift를 누른 채로 빙의가 풀리는 경우 대비, 걷기 속도로 강제 복귀.
+	StopSprinting();
+
 	// 버그 수정 — 키오스크 위젯이 열린 채로 빙의 해제되면 입력모드/마우스 커서/이동잠금이 눌러붙는다.
 	CloseKioskWidget();
 
@@ -296,6 +308,17 @@ void AFactoryNPCHuman::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Interact] %s: JumpAction이 비어있어 바인딩하지 못함 — BP_FactoryNPCHuman에서 할당 필요"), *DisplayName);
 	}
 
+	if (SprintAction)
+	{
+		EnhancedInput->BindAction(SprintAction, ETriggerEvent::Started, this, &AFactoryNPCHuman::OnSprintStarted);
+		EnhancedInput->BindAction(SprintAction, ETriggerEvent::Completed, this, &AFactoryNPCHuman::OnSprintCompleted);
+		EnhancedInput->BindAction(SprintAction, ETriggerEvent::Canceled, this, &AFactoryNPCHuman::OnSprintCompleted);
+	}
+	else
+	{
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Interact] %s: SprintAction이 비어있어 바인딩하지 못함 — BP_FactoryNPCHuman에서 할당 필요"), *DisplayName);
+	}
+
 	if (InteractAction)
 	{
 		EnhancedInput->BindAction(InteractAction, ETriggerEvent::Started, this, &AFactoryNPCHuman::OnInteractTriggered);
@@ -348,6 +371,44 @@ void AFactoryNPCHuman::OnLookTriggered(const FInputActionValue& Value)
 	const FVector2D LookInput = Value.Get<FVector2D>();
 	AddControllerYawInput(LookInput.X);
 	AddControllerPitchInput(LookInput.Y);
+}
+
+void AFactoryNPCHuman::OnSprintStarted(const FInputActionValue& Value)
+{
+	if (bIsSprinting)
+	{
+		return;
+	}
+
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (!Movement)
+	{
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Interact] %s: OnSprintStarted — CharacterMovementComponent가 없음"), *DisplayName);
+		return;
+	}
+
+	CachedWalkSpeed = Movement->MaxWalkSpeed;
+	Movement->MaxWalkSpeed = SprintSpeed;
+	bIsSprinting = true;
+}
+
+void AFactoryNPCHuman::OnSprintCompleted(const FInputActionValue& Value)
+{
+	StopSprinting();
+}
+
+void AFactoryNPCHuman::StopSprinting()
+{
+	if (!bIsSprinting)
+	{
+		return;
+	}
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->MaxWalkSpeed = CachedWalkSpeed;
+	}
+	bIsSprinting = false;
 }
 
 AFactoryAgentBase* AFactoryNPCHuman::FindRepairableInFrontOfCamera() const

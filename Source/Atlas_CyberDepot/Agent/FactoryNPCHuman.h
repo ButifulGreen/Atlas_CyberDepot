@@ -62,6 +62,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Patrol")
 	int32 MaxOfficeWaitSeconds = 10;
 
+	// 버그 수정(사용자 지시) — 방향 전환 시 텔레포트하듯 순간 회전하던 것을 보간 회전으로 교체.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Movement")
+	float TurnRotationRate = 480.f;
+
+	// 신규 요구사항(사용자 지시) — 빙의 상태에서 Shift를 누르고 있는 동안만 적용되는 달리기 속도.
+	// AI 주행 중엔 이 입력 경로 자체가 없어 항상 걷기 속도(CharacterMovement의 기존 MaxWalkSpeed)만 쓴다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Movement")
+	float SprintSpeed = 600.f;
+
 	// Docs에 없는 구현값 — 순찰 단독(애니메이션/내비메시) 테스트용으로 BlueprintCallable 노출.
 	UFUNCTION(BlueprintCallable)
 	void StartPatrol();
@@ -99,6 +108,10 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> JumpAction;
+
+	// 신규 요구사항(사용자 지시) — 빙의 중 Shift 홀드로만 동작하는 스프린트 전용 액션.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> SprintAction;
 
 	// F 전용 — 빙의 해제만 담당(AFactorySpectatorPawn::InteractAction과 같은 IA_Interact 에셋 공유, 사용자 지시로
 	// 정비/키오스크와 분리).
@@ -148,6 +161,15 @@ private:
 
 	void OnMoveTriggered(const FInputActionValue& Value);
 	void OnLookTriggered(const FInputActionValue& Value);
+	// Shift 홀드 동안만 SprintSpeed 적용 — Started/Completed 둘 다 바인딩.
+	void OnSprintStarted(const FInputActionValue& Value);
+	void OnSprintCompleted(const FInputActionValue& Value);
+	// Shift를 뗐을 때뿐 아니라 UnPossessed(빙의 해제)에서도 호출해, Shift를 누른 채로 빙의가
+	// 풀리는 경우에도 걷기 속도로 강제 복귀시킨다.
+	void StopSprinting();
+	float CachedWalkSpeed = 0.f;
+	bool bIsSprinting = false;
+
 	// F 전용 — 빙의 해제(ReleaseNPC) 요청만 담당.
 	void OnInteractTriggered(const FInputActionValue& Value);
 	// 좌클릭 전용 — 정비 참여/이탈 + 키오스크 상호작용(우선순위: 위젯이 열려있으면 닫기 > 정비 이탈 >
