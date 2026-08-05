@@ -87,19 +87,20 @@ void UReplayRecorderSubsystem::OnSnapshotReceived(const FStateSnapshot& Snapshot
 		return;
 	}
 
-	RecentEntries.Add(Snapshot);
-
 	// 버그 수정(사용자 리포트, 근본 원인) — 2-인자 편의 오버로드는 기본값이 bPrettyPrint=true(여러 줄로
 	// 들여쓰기)라서, JSON Lines 형식(한 줄에 객체 하나)을 전제로 한 재생/파싱 쪽이 전부 깨졌다. 명시적으로
 	// false를 넘겨 한 줄짜리 압축 JSON으로 직렬화해야 한다.
-	FString Line;
-	if (!FJsonObjectConverter::UStructToJsonObjectString(Snapshot, Line, 0, 0, 0, nullptr, false))
+	FString Json;
+	if (!FJsonObjectConverter::UStructToJsonObjectString(Snapshot, Json, 0, 0, 0, nullptr, false))
 	{
 		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Replay] 스냅샷 직렬화 실패(ActorID=%s)"), *Snapshot.ActorID.ToString());
 		return;
 	}
-	Line += TEXT("\n");
 
+	// 성능 수정(v1.0.0 정리) — 직렬화 결과를 그대로 보관해 PruneAndRewrite가 재직렬화 없이 재사용한다.
+	RecentEntries.Add({ Snapshot.Timestamp, Json });
+
+	const FString Line = Json + TEXT("\n");
 	FTCHARToUTF8 UTF8Line(*Line);
 	if (!RecordingFile->Write(reinterpret_cast<const uint8*>(UTF8Line.Get()), UTF8Line.Length()))
 	{
@@ -117,7 +118,7 @@ void UReplayRecorderSubsystem::PruneAndRewrite()
 	// 블랙박스 — 실제 벽시계 기준 보존 기간(에이전트 활동이 뜸해도 오래된 기록은 그대로 만료된다). 매 정리
 	// 시점마다 새로 읽어, 세션 도중 프로젝트 세팅에서 값을 바꿔도 재컴파일/재시작 없이 바로 반영된다.
 	const FDateTime Cutoff = FDateTime::UtcNow() - FTimespan::FromSeconds(GetDefault<UReplaySettings>()->RetentionSeconds);
-	const int32 FirstKeptIndex = RecentEntries.IndexOfByPredicate([Cutoff](const FStateSnapshot& Entry)
+	const int32 FirstKeptIndex = RecentEntries.IndexOfByPredicate([Cutoff](const FRecordedLine& Entry)
 	{
 		return Entry.Timestamp >= Cutoff;
 	});
@@ -126,21 +127,24 @@ void UReplayRecorderSubsystem::PruneAndRewrite()
 	{
 		RecentEntries.Empty();
 	}
-	else if (FirstKeptIndex > 0)
+	else if (FirstKeptIndex == 0)
+	{
+		// 성능 수정(v1.0.0 정리) — 걷어낼 항목이 하나도 없으면 파일 내용도 지금 디스크 상태와 동일하다.
+		// 재작성 자체를 건너뛴다(정리 주기마다 무조건 전체 재작성하던 것이 히치의 주 원인이었다).
+		return;
+	}
+	else
 	{
 		RecentEntries.RemoveAt(0, FirstKeptIndex);
 	}
 
 	// 남은 항목만으로 파일을 통째로 다시 써서 디스크 상의 오래된 기록도 실제로 제거한다.
+	// 성능 수정(v1.0.0 정리) — append 시점에 만들어 보관해둔 문자열을 그대로 쓴다(재직렬화 없음).
 	TArray<FString> Lines;
 	Lines.Reserve(RecentEntries.Num());
-	for (const FStateSnapshot& Entry : RecentEntries)
+	for (const FRecordedLine& Entry : RecentEntries)
 	{
-		FString Line;
-		if (FJsonObjectConverter::UStructToJsonObjectString(Entry, Line, 0, 0, 0, nullptr, false))
-		{
-			Lines.Add(MoveTemp(Line));
-		}
+		Lines.Add(Entry.Json);
 	}
 
 	// 버그 수정(사용자 리포트) — RecordingFile.Reset(OpenWrite(...))는 새 핸들을 먼저 연 뒤에야 기존 핸들을

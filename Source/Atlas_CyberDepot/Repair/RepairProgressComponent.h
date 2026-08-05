@@ -43,7 +43,6 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
-	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
@@ -52,4 +51,7 @@ private:
 	TArray<TWeakObjectPtr<AFactoryAgentBase>> ActiveRepairers;
 
 	float GetTargetDurationSeconds() const;
+	// 정비자가 한 명이라도 있을 때만 틱을 켠다(생성자의 bStartWithTickEnabled=false 주석 참고).
+	// JoinRepair/LeaveRepair/OnRepairCompleted가 목록을 바꾼 직후 호출.
+	void UpdateTickEnabledForRepairers();
 };
