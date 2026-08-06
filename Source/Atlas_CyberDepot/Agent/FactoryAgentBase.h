@@ -244,6 +244,40 @@ public:
 	virtual float GetTurnInPlaceAngleThresholdDegrees() const { return 15.f; }
 	virtual float GetTurnInPlaceAngularSpeedDegrees() const { return 180.f; }
 
+	// 사용자 리포트(2026-08-06) — 제자리 회전은 Tick이 액터 Yaw만 보간해 돌리므로 CharacterMovement의
+	// 속도가 0이다. ABP 로코모션이 GetVelocity()만 보면 그 동안 Idle이 재생돼, 다리가 달린 휴머노이드가
+	// "회전하는 원판에 선 채로" 도는 것처럼 보인다. 회전 사실과 그때 쓸 가상 이동 속도를 ABP에 노출한다.
+	UFUNCTION(BlueprintPure, Category = "Animation")
+	bool IsTurningInPlace() const { return bIsTurningInPlace; }
+
+	// 부호 있는 각속도(deg/s, 양수=오른쪽으로 회전). 회전 중이 아니면 0 — ABP가 좌/우 회전 애니메이션을
+	// 나눠 쓸 때 사용한다(지금 한 종류만 쓴다면 무시해도 된다).
+	UFUNCTION(BlueprintPure, Category = "Animation")
+	float GetTurnInPlaceYawRate() const;
+
+	// ABP의 로코모션 블렌드스페이스 Speed 축에 GetVelocity() 대신 물리는 값. 실제로 이동 중이면 수평 속도
+	// 그대로, 제자리 회전 중이면 TurnInPlaceLocomotionSpeed, 둘 다 아니면 0.
+	UFUNCTION(BlueprintPure, Category = "Animation")
+	float GetLocomotionSpeed() const;
+
+	// Direction 축용. 제자리 회전 중이면 회전 방향 부호를 붙인 TurnInPlaceStrafeDirection, 아니면 0.
+	// ABP가 기존 CalculateDirection 결과 대신 이 값을 쓰도록 IsTurningInPlace()로 분기한다.
+	// CalculateDirection은 속도가 0이면 계산 없이 0을 반환하므로(UKismetAnimationLibrary), 회전 중에는
+	// 기존 경로가 항상 0으로 죽는다 — 그래서 대체값이 필요하다.
+	UFUNCTION(BlueprintPure, Category = "Animation")
+	float GetTurnInPlaceDirection() const;
+
+	// 제자리 회전 중 ABP에 보고할 가상 이동 속도. 블렌드스페이스에서 걷기 구간에 들어가는 값이어야 하며,
+	// 발이 미끄러져 보이지 않는 지점을 실기에서 맞춰야 한다(회전 각속도와 보폭의 관계라 정답이 없다).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Animation", meta = (ClampMin = "0.0"))
+	float TurnInPlaceLocomotionSpeed = 100.f;
+
+	// 제자리 회전 중 Direction 축에 물릴 크기(부호는 회전 방향이 결정). 0이면 제자리 전진 걷기,
+	// 90이면 완전한 옆걸음. 기본 45는 ABP가 이미 OrientRotationToMovement 경로에서 쓰고 있는 클램프
+	// 범위(±45)와 같은 값 — 블렌드스페이스가 확실히 커버하는 구간이라 여기서 출발한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Animation", meta = (ClampMin = "-180.0", ClampMax = "180.0"))
+	float TurnInPlaceStrafeDirection = 45.f;
+
 	// AFactoryAIController::RequestMoveWithFilter 맨 앞에서 호출. ShouldTurnInPlaceBeforeMoving()이
 	// false거나 각도 차이가 임계값 이하면 즉시 false 반환(호출부가 평소처럼 MoveTo 진행). 회전이
 	// 필요하면 상태만 세팅하고 true 반환(호출부는 지금 MoveTo를 걸지 않는다) — 회전이 끝나면 Tick이

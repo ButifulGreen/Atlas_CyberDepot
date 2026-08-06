@@ -216,6 +216,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkZone")
 	float ZoneRetryIntervalSeconds = 1.f;
 
+	// 사용자 지시(2026-08-06) — 예전엔 베이스의 하드코딩 180도/초를 그대로 썼다. 회전 중 걷기 애니메이션이
+	// 붙으면서(AFactoryAgentBase::GetLocomotionSpeed 참고) 발 미끄러짐이 "각속도 대 보폭"의 비율 문제가
+	// 됐고, TurnInPlaceLocomotionSpeed만으로는 맞출 수 없는 구간이 생겨 각속도도 노출한다.
+	// 배송로봇(AFactoryTransportRobot)과 같은 프로퍼티 이름/카테고리를 쓴다.
+	// 각도 임계값(GetTurnInPlaceAngleThresholdDegrees)은 노출하지 않는다 — 아틀라스는
+	// ShouldTurnInPlaceBeforeMoving()이 false라 그 임계값을 쓰는 경로 자체를 타지 않고, 그랩 전 회전
+	// 여부는 GrabFacingYawToleranceDegrees가 호출부에서 따로 판정한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Movement", meta = (ClampMin = "1.0"))
+	float TurnInPlaceAngularSpeed = 180.f;
+
+	virtual float GetTurnInPlaceAngularSpeedDegrees() const override { return TurnInPlaceAngularSpeed; }
+
 	virtual bool IsMaintenanceDue() const override;
 	virtual float GetOperationRatio() const override;
 	virtual int32 GetOperationCount() const override { return OperationCount; }
