@@ -406,6 +406,72 @@ AFactoryAgentBase* AFactoryTransportRobot::GetCurrentTripPartner() const
 	return FindAtlasForTrip(CurrentTask.TaskID);
 }
 
+AFactoryAgentBase* AFactoryTransportRobot::GetTraceExemptAgent() const
+{
+	// 트립 ID로 짝을 찾을 수 있으면 그게 가장 정확하다.
+	if (AFactoryAgentBase* Partner = GetCurrentTripPartner())
+	{
+		return Partner;
+	}
+
+	// 버그 수정(사용자 리포트, 2026-08-05) — 아틀라스는 leg가 끝나는 순간 PopNextReservedSlot으로
+	// PendingSlotReservation.TripTaskID를 다음 트립 값으로 갈아치운다. 그래서 같은 자리에 그대로 서
+	// 있는데도 위 트립 ID 조회가 빗나가는 구간이 생기고, 그동안 안전 트레이스가 그 아틀라스를 장애물로
+	// 잡아 배송로봇이 작업마커 직전에서 멈춘다. 트립 ID 대신 "내가 가려는 지점의 작업존을 점유 중인
+	// 아틀라스"로 판정해 그 구간을 메운다 — 점유 정보는 트립이 넘어가도 흔들리지 않는다.
+	if (!CurrentTask.IsValid())
+	{
+		return nullptr;
+	}
+
+	const bool bIsPickupSide = (PayloadItem == nullptr);
+	AActor* TargetPoint = bIsPickupSide ? CurrentTask.PickupPoint.Get() : CurrentTask.DropoffPoint.Get();
+	if (!TargetPoint)
+	{
+		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] 트레이스 제외 대상 판정 실패 — 트립의 %s 지점이 유효하지 않음"),
+			*DisplayName, bIsPickupSide ? TEXT("Pickup") : TEXT("Dropoff"));
+		return nullptr;
+	}
+
+	if (const AHorizontalTray* Tray = Cast<AHorizontalTray>(TargetPoint))
+	{
+		return Tray->WorkZoneOccupant.Get();
+	}
+
+	if (const AStorageShelf* Shelf = Cast<AStorageShelf>(TargetPoint))
+	{
+		const EWorkZoneType ZoneType = bIsPickupSide ? EWorkZoneType::ShelfOutboundZone : EWorkZoneType::ShelfInboundZone;
+		const TArray<TWeakObjectPtr<AFactoryAgentBase>>& Occupants =
+			(ZoneType == EWorkZoneType::ShelfInboundZone) ? Shelf->InboundZoneOccupants : Shelf->OutboundZoneOccupants;
+
+		// 선반은 MaxConcurrentAtlas만큼 동시 점유가 가능하다. 전부 제외하면 무관한 아틀라스까지 통과해
+		// 버리므로, 이번 트립 슬롯의 작업 지점에 가장 가까운 한 대만 제외한다.
+		const FVector SlotWorkLocation = Shelf->GetAtlasWorkLocation(CurrentTask.FloorIndex, CurrentTask.SlotIndex, ZoneType);
+		AFactoryAgentBase* NearestOccupant = nullptr;
+		float BestDistSq = TNumericLimits<float>::Max();
+		for (const TWeakObjectPtr<AFactoryAgentBase>& OccupantPtr : Occupants)
+		{
+			AFactoryAgentBase* Occupant = OccupantPtr.Get();
+			if (!Occupant)
+			{
+				continue;
+			}
+
+			const float DistSq = FVector::DistSquared(SlotWorkLocation, Occupant->GetActorLocation());
+			if (DistSq < BestDistSq)
+			{
+				BestDistSq = DistSq;
+				NearestOccupant = Occupant;
+			}
+		}
+		return NearestOccupant;
+	}
+
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] 트레이스 제외 대상 없음 — 목적지(%s)가 Tray도 Shelf도 아님"),
+		*DisplayName, *GetNameSafe(TargetPoint));
+	return nullptr;
+}
+
 bool AFactoryTransportRobot::CanProceedFromWaitbound() const
 {
 	AFactoryAgentBase* Partner = GetCurrentTripPartner();

@@ -187,6 +187,12 @@ public:
 	// 트립의 짝을 반환하도록 override해서 트레이스 대상에서 제외한다.
 	virtual AFactoryAgentBase* GetCurrentTripPartner() const { return nullptr; }
 
+	// 버그 수정(사용자 리포트, 2026-08-05) — 안전 트레이스에서 제외할 상대. 기본은 트립 파트너와 같지만,
+	// 배송로봇은 트립 ID 조회가 일시적으로 빗나가는 구간이 있어 목적지 작업존 점유자까지 포함하도록
+	// override한다. "핸드오프 게이팅용 짝"(GetCurrentTripPartner)과 "장애물로 보면 안 되는 상대"는
+	// 서로 다른 판정이라 의도적으로 분리했다 — 게이팅 쪽 의미를 건드리면 Waitbound 통과 조건이 바뀐다.
+	virtual AFactoryAgentBase* GetTraceExemptAgent() const { return GetCurrentTripPartner(); }
+
 	// 버그 수정(사용자 지시) — FinalHop 트레이스가 Broken 상대를 감지했을 때 기본은 Pause(수리 끝날 때까지
 	// 대기)지만, 선반은 칸이 여러 개라 정비 중인 NPC가 접근을 막는 경우 다른 칸으로 재할당하는 게 더
 	// 합리적이다(선반 접근 시에만 해당 — 트레이는 대안이 없어 기본 Pause가 맞다). 아틀라스가 override해

@@ -923,7 +923,7 @@ void AFactoryAgentBase::RunGraphSegmentTraceCheck(AFactoryAIController* AIContro
 
 	FCollisionQueryParams Params;
 	Params.AddIgnoredActor(this);
-	AFactoryAgentBase* TripPartner = GetCurrentTripPartner();
+	AFactoryAgentBase* TripPartner = GetTraceExemptAgent();
 	if (TripPartner)
 	{
 		Params.AddIgnoredActor(TripPartner);
@@ -1087,7 +1087,7 @@ void AFactoryAgentBase::RunFinalHopAreaTraceCheck(AFactoryAIController* AIContro
 
 	FCollisionQueryParams Params;
 	Params.AddIgnoredActor(this);
-	AFactoryAgentBase* TripPartner = GetCurrentTripPartner();
+	AFactoryAgentBase* TripPartner = GetTraceExemptAgent();
 	if (TripPartner)
 	{
 		Params.AddIgnoredActor(TripPartner);
