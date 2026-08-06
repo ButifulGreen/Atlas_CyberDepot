@@ -513,6 +513,8 @@ bool AFactoryAgentBase::TryHandleWaypointRouteArrival()
 		PendingWaypointRoute.Reset();
 		WaypointRouteIndex = 0;
 		TravelPhase = EWaypointTravelPhase::None;
+		// 최종 홉을 실제로 완주했으므로 강제 재탐색 누적을 0으로 되돌린다(MaxFinalHopRerouteAttempts).
+		FinalHopRerouteAttempts = 0;
 		return false;
 	}
 
@@ -738,6 +740,22 @@ void AFactoryAgentBase::AbandonWaypointRouteAndReroute()
 
 	AFactoryNavWaypoint* FinalTargetWaypoint = (!bWasFinalHop && PendingWaypointRoute.Num() > 0) ? PendingWaypointRoute.Last().Get() : nullptr;
 	const FVector FinalHopTarget = PendingFinalHopTarget;
+
+	// 버그 수정(사용자 리포트, 2026-08-06) — FinalHop 재탐색은 대부분 "이미 목표 웨이포인트 위"로 판정돼
+	// 같은 좌표로 같은 이동을 다시 거는 no-op가 된다. 목표 지점이 물리적으로 도달 불가능한 경우(작업 거리가
+	// 짧아 선반 안쪽에 찍히는 등) 이 루프가 영원히 돌면서, 매번 새 MoveTo를 걸어 엔진 블록 감지 카운터까지
+	// 리셋해버려 이동 실패로도 승격되지 못했다(실측 72초 무한 반복). 몇 번 시도해도 안 되면 재탐색을
+	// 포기하고 이동 실패로 넘겨 배정을 반납·재큐잉시킨다 — 최소한 이 에이전트는 다른 일을 계속한다.
+	if (bWasFinalHop && ++FinalHopRerouteAttempts >= MaxFinalHopRerouteAttempts)
+	{
+		UE_LOG(LogFactoryDispatch, Error,
+			TEXT("[Nav] %s 최종 홉(%s) 재탐색 %d회 실패 — 도달 불가로 판단하고 이동 실패 처리. 작업 거리/레벨 배치 점검 필요"),
+			*DisplayName, *FinalHopTarget.ToString(), FinalHopRerouteAttempts);
+		FinalHopRerouteAttempts = 0;
+		AbandonAnyActiveWaypointRoute();
+		OnMoveFailedPermanently();
+		return;
+	}
 
 	AbandonAnyActiveWaypointRoute();
 

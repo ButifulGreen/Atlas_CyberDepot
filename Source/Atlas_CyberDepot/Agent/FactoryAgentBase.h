@@ -87,6 +87,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
 	float BlockedRecoveryRetryIntervalSeconds = 2.f;
 
+	// (2026-08-06) 한때 최종 홉 동안 DetourCrowd 스티어링을 끄는 옵션을 뒀었다. "1cm 정밀 도착이 회피 밀림
+	// 때문에 수렴하지 못한다"는 가설이었으나, 실제 원인은 선반 작업 거리가 짧아 작업 지점이 물리적으로
+	// 도달 불가능했던 것이었다(거리를 80으로 늘리자 해소). 회피를 끄면 우회조차 못 해 증상이 즉시
+	// 악화되기만 했으므로 옵션째 제거했다 — 아래 MaxFinalHopRerouteAttempts와 인프라의 시작 시
+	// 도달 가능성 검증이 그 자리를 대신한다.
+
+	// 버그 수정(사용자 리포트, 2026-08-06) — 최종 홉이 물리적으로 막히면 BlockedTimer 안전망이
+	// AbandonWaypointRouteAndReroute를 부르는데, FinalHop 재탐색은 "이미 목표 웨이포인트 위"로 판정돼
+	// 같은 좌표로 같은 이동을 다시 걸 뿐이다(실측 72초 동안 무한 반복, 그 사이 엔진 블록 감지 카운터까지
+	// 매번 리셋돼 실패로 승격되지도 못했다). 이 횟수를 넘기면 재탐색을 포기하고 이동 실패로 승격시켜
+	// 배정을 반납·재큐잉한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "1"))
+	int32 MaxFinalHopRerouteAttempts = 3;
+
 	// Docs/04_Agent_AI.md IsEligibleForQuickCheck()이 참조하지만 어디에도 멤버로 정의돼 있지 않아
 	// 5단계에서 추가 — AIdleWaitingZone::TryReserveSlot/ReleaseSlot이 갱신한다.
 	UPROPERTY(BlueprintReadOnly)
@@ -419,4 +433,7 @@ private:
 	int32 WaypointReservedUpToIndex = 0;
 	FVector PendingFinalHopTarget = FVector::ZeroVector;
 	EWaypointTravelPhase TravelPhase = EWaypointTravelPhase::None;
+	// MaxFinalHopRerouteAttempts 카운터. 최종 홉에 실제로 도착하면(TryHandleWaypointRouteArrival) 0으로
+	// 되돌아가므로, 한 번쯤 지나가던 로봇에 막혔다가 회복하는 정상 상황은 누적되지 않는다.
+	int32 FinalHopRerouteAttempts = 0;
 };
