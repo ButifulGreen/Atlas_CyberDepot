@@ -528,15 +528,21 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 			// 시점에 같이 실행해, 핸드오프 양쪽이 같은 순간에 아이템이 옮겨가 보이게 한다.
 			TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
 			TWeakObjectPtr<AFactoryTransportRobot> WeakRobot = SourceRobot;
+			// 버그 수정(사용자 리포트, 2026-08-06) — 순서가 반대였다. 아틀라스 손에 부착한 직후
+			// DetachPayloadVisualOnly()가 같은 아이템에 DetachFromActor를 걸어 방금 만든 부착을 그대로
+			// 풀어버렸다(그 함수는 "내 소켓에서 뗀다"가 아니라 무조건 부모에서 뗀다). 결과적으로 물품은
+			// 핸드오프 지점 월드 좌표에 그대로 멈춰 아틀라스를 따라가지 않다가, 다음 GrabContact의
+			// SetActorLocation(선반칸/트레이 스냅)에서 순간이동하는 것처럼 보였다.
+			// 로봇 소켓에서 먼저 뗀 다음 아틀라스 손에 붙인다(반대 방향 핸드오프와 동일한 순서).
 			PendingGrabContactAction = [this, WeakItem, WeakRobot]()
 			{
-				if (ALogisticsItem* ResolvedItem = WeakItem.Get())
-				{
-					AttachHeldItem(ResolvedItem);
-				}
 				if (AFactoryTransportRobot* ResolvedRobot = WeakRobot.Get())
 				{
 					ResolvedRobot->DetachPayloadVisualOnly();
+				}
+				if (ALogisticsItem* ResolvedItem = WeakItem.Get())
+				{
+					AttachHeldItem(ResolvedItem);
 				}
 			};
 			PlayGrabMontage(GrabMontage_TransportRobot, SourceRobot->GetItemSocketWorldLocation());
@@ -1456,19 +1462,28 @@ bool AFactoryAtlasRobot::TryGetWorkMarkerLocation(FVector& OutLocation) const
 
 UAnimMontage* AFactoryAtlasRobot::GetShelfGrabMontage(int32 FloorIndex) const
 {
-	// Docs에 없는 구현값 — 선반이 3층 구성이라는 전제(사용자가 설명한 "1층/3층") 하에 0=1층, 2=3층,
-	// 그 사이(1)를 2층으로 본다. 실제 층수가 다르면 이 임계값을 다시 잡아야 한다.
-	if (FloorIndex <= 0)
+	// 버그 수정(사용자 리포트, 2026-08-06) — 예전엔 FloorIndex를 0-based로 보고 (<=0 → 1층, >=2 → 3층,
+	// 나머지 → 2층)으로 갈랐다. 그런데 이 프로젝트의 Floor/SlotIndex는 레벨 마커 컨벤션을 따라 전역
+	// 1-based다(AStorageShelf::ToSlotArrayIndex 주석 참고). 그래서 1층(=1)에 2층 몽타주가, 2층(=2)과
+	// 3층(=3)엔 똑같이 3층 몽타주가 재생됐고 1층 몽타주는 영영 선택되지 않았다.
+	switch (FloorIndex)
 	{
+	case 1:
 		return GrabMontage_Shelf1F;
-	}
-
-	if (FloorIndex >= 2)
-	{
+	case 2:
+		return GrabMontage_Shelf2F;
+	case 3:
 		return GrabMontage_Shelf3F;
+	default:
+		break;
 	}
 
-	return GrabMontage_Shelf2F;
+	// AStorageShelf::NumFloors가 3에서 바뀌면 여기도 같이 늘려야 한다 — 조용히 엉뚱한 층 몽타주를
+	// 재생하는 대신(그게 바로 위 버그였다) 로그로 드러낸다.
+	UE_LOG(LogFactoryDispatch, Error,
+		TEXT("[%s] 선반 그랩 몽타주 선택 실패 — FloorIndex=%d는 1~%d 범위 밖이다. 가장 가까운 층 몽타주로 대체"),
+		*DisplayName, FloorIndex, AStorageShelf::NumFloors);
+	return (FloorIndex < 1) ? GrabMontage_Shelf1F : GrabMontage_Shelf3F;
 }
 
 bool AFactoryAtlasRobot::IsContactPoseFirstGrabMontage(const UAnimMontage* Montage) const

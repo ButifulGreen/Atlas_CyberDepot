@@ -194,6 +194,40 @@ void AFactoryAgentBase::BeginTurnInPlaceToFaceRotation(float TargetYaw)
 	PendingTurnTargetYaw = TargetYaw;
 }
 
+float AFactoryAgentBase::GetTurnInPlaceYawRate() const
+{
+	if (!bIsTurningInPlace)
+	{
+		return 0.f;
+	}
+
+	// Tick의 RInterpConstantTo는 항상 이 각속도로 돌므로, 남은 각도의 부호만 붙이면 실제 각속도가 된다.
+	const float RemainingDelta = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, PendingTurnTargetYaw);
+	return FMath::Sign(RemainingDelta) * GetTurnInPlaceAngularSpeedDegrees();
+}
+
+float AFactoryAgentBase::GetLocomotionSpeed() const
+{
+	const float GroundSpeed = GetVelocity().Size2D();
+	if (GroundSpeed > KINDA_SMALL_NUMBER)
+	{
+		return GroundSpeed;
+	}
+
+	return bIsTurningInPlace ? TurnInPlaceLocomotionSpeed : 0.f;
+}
+
+float AFactoryAgentBase::GetTurnInPlaceDirection() const
+{
+	if (!bIsTurningInPlace)
+	{
+		return 0.f;
+	}
+
+	// 오른쪽으로 돌면 오른쪽 걸음이 나와야 하므로 각속도 부호를 그대로 쓴다.
+	return FMath::Sign(GetTurnInPlaceYawRate()) * TurnInPlaceStrafeDirection;
+}
+
 void AFactoryAgentBase::BeginPlay()
 {
 	Super::BeginPlay();
