@@ -228,11 +228,32 @@ public:
 	// Docs/08_Navigation.md — 안전거리 감지. 배치된 USafetyTraceMarkerComponent 각각의 위치/전방
 	// 벡터를 시작점/방향으로 써서 라인트레이스한다. 예약이 항상 완벽하지 않은 현실을 반영하는
 	// 반응형 안전망 레이어. 마커를 하나도 안 배치했으면(과도기) 정면 1방향으로 대체한다.
+	// 사용자 리포트(2026-08-07) — 1.0초는 폴링이 너무 성겼다. 정면 접근이면 두 로봇의 상대속도로 초당
+	// 수백 유닛이 줄어드는데 SafeDistanceUnits가 300이라, "아무것도 없음"과 "이미 충돌" 사이에 검사가
+	// 한 번도 안 들어가는 구간이 생긴다. 트레이스는 에이전트당 마커 수만큼이라 이 주기로도 충분히 싸다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Safety")
-	float SafetyTraceIntervalSeconds = 1.f;
+	float SafetyTraceIntervalSeconds = 0.15f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Safety")
 	float SafeDistanceUnits = 300.f;
+
+	// 사용자 리포트(2026-08-07) — 예전엔 두께 없는 라인트레이스라 옆으로 조금만 어긋난 상대를 그대로
+	// 관통했다. 이 반경의 구체를 쓸어(sweep) 로봇 폭을 반영한다. 0으로 두면 예전 라인트레이스 동작.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Safety", meta = (ClampMin = "0.0"))
+	float SafetyTraceRadius = 40.f;
+
+	// 사용자 지시(2026-08-07) — 세이프티는 초당 여러 번 도는 상시 로직이라 로그를 켜두면 다른 로그가
+	// 전부 묻힌다. 기본값 false로 출력에서 제외하고, 세이프티 자체를 파고들 때만 켠다
+	// (프로젝트 로깅 규율의 "조용한 return 금지"에 대한 사용자 승인 예외 — 분기 자체는 그대로 남기고
+	// 출력만 게이팅한다).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Debug")
+	bool bLogSafetyTrace = false;
+
+	// 사용자 요청(2026-08-07) — 트레이스 라인의 길이/위치를 눈으로 확인하기 위한 시각화. 매 검사마다
+	// 마커별로 시작점에서 SafeDistanceUnits만큼 선을 긋고(미탐지 초록/탐지 빨강), 탐지 시 히트 지점에
+	// 구체를 찍는다. 로그와 달리 화면만 차지하므로 별도 스위치로 둔다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Debug")
+	bool bShowSafetyTraceDebug = false;
 
 	// 버그 수정(사용자 지시, 회피 재설계) — 예전엔 상대가 Working/Idle(의도된 정지)이면 회피를 전적으로
 	// 엔진 Detour Crowd(RVO)에 위임했는데, RVO는 국소 반응형이라 좁은 틈에서 로컬 미니멈(제자리 흔들림)에
@@ -495,6 +516,9 @@ private:
 	void RunFinalHopAreaTraceCheck(class AFactoryAIController* AIController);
 	void EnterOrMaintainPause(class AFactoryAIController* AIController, const AFactoryAgentBase* DetectedAgent, float Distance);
 	void ResumeFromPause(class AFactoryAIController* AIController, const TCHAR* Reason);
+	// 사용자 요청(2026-08-07) — bShowSafetyTraceDebug가 켜져 있을 때만 트레이스 선/히트 지점을 그린다.
+	// 그리기 자체는 서버/클라이언트 구분 없이 그 화면에서 도는 트레이스만 반영한다.
+	void DrawSafetyTraceDebug(const FVector& Start, const FVector& End, bool bHit, const FVector& ImpactPoint) const;
 	void PublishSafetyDetectionEvent(const AFactoryAgentBase* DetectedAgent, float Distance) const;
 
 	// WaypointRetryIntervalSeconds 후 같은 요청을 다시 시도.

@@ -1346,6 +1346,37 @@ void AFactoryAgentBase::RunSafetyTraceCheck()
 	}
 }
 
+void AFactoryAgentBase::DrawSafetyTraceDebug(const FVector& Start, const FVector& End, bool bHit, const FVector& ImpactPoint) const
+{
+	if (!bShowSafetyTraceDebug)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 다음 검사 때 새로 그려지므로 수명은 검사 주기보다 아주 조금만 길게 잡는다(깜빡임 방지).
+	const float Lifetime = SafetyTraceIntervalSeconds * 1.1f;
+	const FColor Color = bHit ? FColor::Red : FColor::Green;
+
+	if (SafetyTraceRadius > 0.f)
+	{
+		// 실제 판정이 구체 스윕이므로 선만 그리면 폭이 안 보인다 — 양 끝에 반경 구체를 같이 찍는다.
+		DrawDebugSphere(World, Start, SafetyTraceRadius, 8, Color, false, Lifetime);
+		DrawDebugSphere(World, End, SafetyTraceRadius, 8, Color, false, Lifetime);
+	}
+	DrawDebugLine(World, Start, End, Color, false, Lifetime, 0, 2.f);
+
+	if (bHit)
+	{
+		DrawDebugPoint(World, ImpactPoint, 12.f, FColor::Yellow, false, Lifetime);
+	}
+}
+
 void AFactoryAgentBase::RunGraphSegmentTraceCheck(AFactoryAIController* AIController)
 {
 	UWorld* World = GetWorld();
@@ -1356,8 +1387,12 @@ void AFactoryAgentBase::RunGraphSegmentTraceCheck(AFactoryAIController* AIContro
 
 	FCollisionQueryParams Params;
 	Params.AddIgnoredActor(this);
+	// 버그 수정(사용자 리포트, 2026-08-07) — 예전엔 트립 짝을 무조건 무시 목록에 넣어, 아틀라스가 자기 짝
+	// 배송로봇과 맵 어디서 마주쳐도 감지하지 못했다("배송로봇을 대상으로 세이프티가 동작하지 않는다").
+	// 면제가 원래 막으려던 건 "작업 지점에 먼저 도착해 서 있는 짝을 장애물로 오인해 접근을 포기하는 것"이라,
+	// 정지해 있는 짝에만 필요하다. 움직이는 짝은 그냥 교통이므로 다른 로봇과 똑같이 감지한다.
 	AFactoryAgentBase* TripPartner = GetTraceExemptAgent();
-	if (TripPartner)
+	if (TripPartner && TripPartner->CurrentState != EAgentState::Moving)
 	{
 		Params.AddIgnoredActor(TripPartner);
 	}
@@ -1378,6 +1413,22 @@ void AFactoryAgentBase::RunGraphSegmentTraceCheck(AFactoryAIController* AIContro
 		}
 	};
 
+	// 버그 수정(사용자 리포트, 2026-08-07) — 두께 없는 라인트레이스는 옆으로 조금만 어긋난 상대를 그대로
+	// 관통했다. SafetyTraceRadius의 구체를 쓸어 로봇 폭을 반영한다(0이면 예전 라인트레이스와 동일).
+	const FCollisionShape TraceShape = FCollisionShape::MakeSphere(SafetyTraceRadius);
+	auto RunOneTrace = [this, World, &Params, &TraceShape, &ConsiderHit](const FVector& Start, const FVector& End)
+	{
+		FHitResult Hit;
+		const bool bHit = (SafetyTraceRadius > 0.f)
+			? World->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_Pawn, TraceShape, Params)
+			: World->LineTraceSingleByChannel(Hit, Start, End, ECC_Pawn, Params);
+		if (bHit)
+		{
+			ConsiderHit(Hit);
+		}
+		DrawSafetyTraceDebug(Start, End, bHit, Hit.ImpactPoint);
+	};
+
 	// 마커가 하나도 안 배치돼 있으면(과도기) 이동/정면 벡터 기준 1방향으로 대체.
 	if (SafetyTraceMarkers.Num() == 0)
 	{
@@ -1388,11 +1439,7 @@ void AFactoryAgentBase::RunGraphSegmentTraceCheck(AFactoryAIController* AIContro
 		}
 
 		const FVector Start = GetActorLocation();
-		FHitResult Hit;
-		if (World->LineTraceSingleByChannel(Hit, Start, Start + Direction * SafeDistanceUnits, ECC_Pawn, Params))
-		{
-			ConsiderHit(Hit);
-		}
+		RunOneTrace(Start, Start + Direction * SafeDistanceUnits);
 	}
 	else
 	{
@@ -1407,13 +1454,7 @@ void AFactoryAgentBase::RunGraphSegmentTraceCheck(AFactoryAIController* AIContro
 			}
 
 			const FVector Start = Marker->GetComponentLocation();
-			const FVector End = Start + Marker->GetForwardVector() * SafeDistanceUnits;
-
-			FHitResult Hit;
-			if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_Pawn, Params))
-			{
-				ConsiderHit(Hit);
-			}
+			RunOneTrace(Start, Start + Marker->GetForwardVector() * SafeDistanceUnits);
 		}
 	}
 
@@ -1432,32 +1473,28 @@ void AFactoryAgentBase::RunGraphSegmentTraceCheck(AFactoryAIController* AIContro
 	{
 		// 고장은 곧 안 풀린다 — 기다리지 않고 즉시 재탐색(Abandon 내부에서 새 이동 요청이
 		// 지금 진행 중이던 이동을 대체하므로 별도 Resume이 필요 없다).
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Safety] %s가 %.0f 거리에서 고장난 %s 감지 — 즉시 재탐색"),
+		UE_CLOG(bLogSafetyTrace, LogFactoryDispatch, Log, TEXT("[Safety] %s가 %.0f 거리에서 고장난 %s 감지 — 즉시 재탐색"),
 			*DisplayName, DetectedDistance, *DetectedAgent->DisplayName);
 		PauseAccumulatedSeconds = 0.f;
 		AbandonWaypointRouteAndReroute();
 		return;
 	}
 
-	// 버그 수정(사용자 지시, 회피 재설계) — 나와 다른 EActorType이 Moving 중이면 지속적인 속도차로
-	// 뒤에서 계속 따라붙히는 상황이라(예: 배송로봇이 아틀라스 뒤에 붙음) 기다려봐야 다시 벌어지지
-	// 않는다 — 즉시 다른 경로를 찾는다. 그 외(같은 타입은 상대 상태 무관 — 감속 중인 같은 타입은 곧
-	// 다시 같은 속도로 붙는다, 다른 타입이라도 정지 상태)는 Pause로 대기한다.
-	const bool bDifferentTypeMoving = (DetectedAgent->AgentType != AgentType) && (DetectedAgent->CurrentState == EAgentState::Moving);
-	if (bDifferentTypeMoving)
-	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Safety] %s가 이종 타입 %s(Moving) 감지 — 즉시 재탐색"),
-			*DisplayName, *DetectedAgent->DisplayName);
-		PauseAccumulatedSeconds = 0.f;
-		AbandonWaypointRouteAndReroute();
-		return;
-	}
+	// 버그 수정(사용자 리포트, 2026-08-07) — 예전엔 "나와 다른 EActorType이 Moving이면 Pause 없이 즉시
+	// 재탐색"하는 분기가 따로 있었다. AbandonWaypointRouteAndReroute는 정지 없이 곧장 새 MoveTo를 걸기
+	// 때문에, 겉보기엔 감지 자체를 안 한 것과 구분되지 않았다(아틀라스가 배송로봇 앞에서 안 멈추는 증상).
+	// 이제 타입을 가리지 않고 아래 공통 판정을 탄다 — 일단 Pause로 멈추고, PauseRerouteTimeoutSeconds를
+	// 넘겨도 안 풀리면 EnterOrMaintainPause가 그때 재탐색으로 승격시킨다.
 
 	// 버그 수정 — 상대도 Moving이면 상대 쪽에서도 동시에 나를 감지해 똑같이 Pause를 걸 수 있다.
-	// 둘 다 양보하면 서로가 서로를 풀어주길 기다리는 영구 교착 상태가 된다(둘 다 Moving에 멈춘 채
-	// 실패 로그도 없이 방치 — 실제로 재현된 증상). AgentID를 결정론적 우선순위로 써서 한쪽만
-	// 양보하게 한다.
-	if (DetectedAgent->CurrentState == EAgentState::Moving && GetTypeHash(AgentID) > GetTypeHash(DetectedAgent->AgentID))
+	// 둘 다 양보하면 서로가 서로를 풀어주길 기다리는 영구 교착 상태가 된다. AgentID를 결정론적
+	// 우선순위로 써서 한쪽만 양보하게 한다.
+	// 버그 수정(2026-08-07) — 이 우선순위를 상대가 Moving이기만 하면 적용했더니, 상대가 나를 못 보는
+	// 상황(내가 뒤따라가는 중 — 상대의 전방 트레이스에는 내가 안 잡힌다)에서도 발동해 우선순위가 높은
+	// 쪽이 앞차를 그대로 들이받았다. 상호 감지가 성립하는 정면 교차(서로의 정면 벡터가 반대)일 때만
+	// 우선순위로 가르고, 같은 방향으로 가는 중이면(추종) 뒤차가 항상 양보한다.
+	const bool bHeadOn = FVector::DotProduct(GetActorForwardVector(), DetectedAgent->GetActorForwardVector()) < 0.f;
+	if (DetectedAgent->CurrentState == EAgentState::Moving && bHeadOn && GetTypeHash(AgentID) > GetTypeHash(DetectedAgent->AgentID))
 	{
 		if (CurrentState == EAgentState::Pause)
 		{
@@ -1473,7 +1510,7 @@ void AFactoryAgentBase::EnterOrMaintainPause(AFactoryAIController* AIController,
 {
 	if (CurrentState != EAgentState::Pause)
 	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Safety] %s가 %.0f 거리에서 %s(상태=%s) 감지 — Pause 전환"),
+		UE_CLOG(bLogSafetyTrace, LogFactoryDispatch, Log, TEXT("[Safety] %s가 %.0f 거리에서 %s(상태=%s) 감지 — Pause 전환"),
 			*DisplayName, Distance, *DetectedAgent->DisplayName, *UEnum::GetValueAsString(DetectedAgent->CurrentState));
 		SetState(EAgentState::Pause);
 		PauseAccumulatedSeconds = 0.f;
@@ -1490,6 +1527,8 @@ void AFactoryAgentBase::EnterOrMaintainPause(AFactoryAIController* AIController,
 	PauseAccumulatedSeconds += SafetyTraceIntervalSeconds;
 	if (PauseAccumulatedSeconds >= PauseRerouteTimeoutSeconds)
 	{
+		// 이 한 줄만 Warning으로 남긴다 — 초당 여러 번 도는 감지 로그와 달리 "Pause가 임계치를 넘겨
+		// 재탐색으로 승격됐다"는 드물게 발생하는 사건이고, 정체 원인을 추적할 때 반드시 필요하다.
 		UE_LOG(LogFactoryDispatch, Warning, TEXT("[Safety] %s Pause %.1f초 지속 — 재탐색 시도"), *DisplayName, PauseAccumulatedSeconds);
 		PauseAccumulatedSeconds = 0.f;
 		AbandonWaypointRouteAndReroute();
@@ -1500,7 +1539,7 @@ void AFactoryAgentBase::ResumeFromPause(AFactoryAIController* AIController, cons
 {
 	if (CurrentState == EAgentState::Pause)
 	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Safety] %s Pause 해제(%s) — 이동 재개"), *DisplayName, Reason);
+		UE_CLOG(bLogSafetyTrace, LogFactoryDispatch, Log, TEXT("[Safety] %s Pause 해제(%s) — 이동 재개"), *DisplayName, Reason);
 		SetState(EAgentState::Moving);
 	}
 	PauseAccumulatedSeconds = 0.f;
@@ -1548,6 +1587,13 @@ void AFactoryAgentBase::RunFinalHopAreaTraceCheck(AFactoryAIController* AIContro
 	TArray<FOverlapResult> Overlaps;
 	World->OverlapMultiByChannel(Overlaps, BoxCenter, BoxRotation, ECC_Pawn, Box, Params);
 
+	// 사용자 요청(2026-08-07) — 그래프 구간의 선 트레이스와 달리 여기는 박스라 별도로 그린다.
+	if (bShowSafetyTraceDebug)
+	{
+		DrawDebugBox(World, BoxCenter, Box.GetExtent(), BoxRotation,
+			Overlaps.Num() > 0 ? FColor::Red : FColor::Green, false, SafetyTraceIntervalSeconds * 1.1f, 0, 2.f);
+	}
+
 	AFactoryAgentBase* DetectedAgent = nullptr;
 	float BestDistSq = TNumericLimits<float>::Max();
 	for (const FOverlapResult& Overlap : Overlaps)
@@ -1586,7 +1632,7 @@ void AFactoryAgentBase::RunFinalHopAreaTraceCheck(AFactoryAIController* AIContro
 	// 구간과 달리 타입 구분 없이 무조건 Pause만 한다(새 목적지 탐색 없음).
 	if (CurrentState != EAgentState::Pause)
 	{
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Safety] %s FinalHop 정면에서 %s(상태=%s) 감지 — Pause 전환"),
+		UE_CLOG(bLogSafetyTrace, LogFactoryDispatch, Log, TEXT("[Safety] %s FinalHop 정면에서 %s(상태=%s) 감지 — Pause 전환"),
 			*DisplayName, *DetectedAgent->DisplayName, *UEnum::GetValueAsString(DetectedAgent->CurrentState));
 		SetState(EAgentState::Pause);
 		if (UPathFollowingComponent* PathFollowing = AIController->GetPathFollowingComponent())
