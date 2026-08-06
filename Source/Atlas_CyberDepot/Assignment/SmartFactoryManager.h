@@ -49,6 +49,26 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|WaypointNav")
 	float WaypointStraightAngleToleranceDegrees = 15.f;
 
+	// 버그 수정(사용자 리포트, 2026-08-07) — 예전엔 FindPath가 점유된 노드를 아예 그래프에서 빼버렸다
+	// (벽 취급). 그래서 격자 구간에서 마주친 두 로봇이 재탐색해도 "좌우로 90도 꺾어 우회"하는 경로를
+	// 찾지 못하고 "경로 없음"으로 실패했고(실측: 양보한 Atlas-08이 무한 재시도에 갇힘), 결국 상대가
+	// 비켜주기만 기다리는 동작이 됐다. 점유는 곧 풀리는 일시적 상태이므로 벽이 아니라 비용이어야 한다 —
+	// 우회로가 이 페널티보다 싸면 우회하고, 없으면 그 노드를 지나는 경로를 짠 뒤 홉 예약 단계에서
+	// 기다린다(그 대기는 이미 순환 감지/타임아웃이 처리한다).
+	// 턴 페널티와 같이 그래프 평균 간선 길이의 배수다 — 4.0이면 "우회로가 평균 4칸보다 짧으면 우회".
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "0.0"))
+	float WaypointOccupiedPenaltyRatio = 4.f;
+
+	// 버그 수정(사용자 리포트, 2026-08-07) — 위 페널티 하나로는 차선 변경이 절대 일어나지 않았다.
+	// 4차선 통로에 빈 차선이 있는데도 로봇들이 막힌 로봇을 밀며 기다렸는데, 플래너 입장에선 그게 옳은
+	// 계산이었다: 차선을 바꿔 돌아오려면 턴이 4회 필요하고 턴 1회 비용이 평균 간선 길이의 1.5배라
+	// 왕복 턴만 6배, 추가 거리까지 8배가 넘는다 — 점유 페널티 4배보다 비싸다.
+	// 그래서 "곧 비켜날 로봇"과 "정체된 로봇"을 나눈다. 점유자가 AFactoryAgentBase::IsStalledOnGraph()
+	// (다음 홉 예약 대기 / Waitbound 대기 / Pause / 고장)이면 이 비율을 대신 쓴다. 기본 12는 차선 변경
+	// 왕복 비용(약 8배)을 확실히 넘겨 우회가 선택되도록 잡은 값 — 실기 조정 대상이다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "0.0"))
+	float WaypointStalledOccupiedPenaltyRatio = 12.f;
+
 	// 외부업체 랜덤 주문. 배열 크기가 곧 업체 수(요구사항은 5, 나중에 조정 가능).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Balance|Economy")
 	TArray<FName> VendorNames = { TEXT("Vendor A"), TEXT("Vendor B"), TEXT("Vendor C"), TEXT("Vendor D"), TEXT("Vendor E") };

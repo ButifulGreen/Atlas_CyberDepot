@@ -151,6 +151,65 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
 	float WaypointRetryIntervalSeconds = 1.f;
 
+	// 버그 수정(사용자 리포트, 2026-08-07 — 배송로봇 5대 교착) — 다음 홉 예약 실패 시의 재시도가 타임아웃
+	// 없이 무한 반복이었고, Tick의 정지 감지 안전망마저 bIsWaitingForNextHopReservation을 명시적으로
+	// 제외해서 어떤 복구 경로도 걸리지 않았다. A가 M을 쥔 채 N을 기다리고 B가 N을 쥔 채 M을 기다리는
+	// 순환 대기가 성립하면 영구 교착이다(룩어헤드로 로봇마다 노드를 2개 이상 쥐고 있어 성립하기 쉽다).
+	// 이 시간을 넘기면 같은 노드를 고집하지 않고 경로 전체를 다시 짠다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "1.0"))
+	float NextHopWaitTimeoutSeconds = 8.f;
+
+	// 순환 대기 양보 재시도 간격. 양보는 "우회 경로를 다시 짠다"는 뜻인데, 우회로가 구조적으로 아예 없는
+	// 구간(외길)에서는 재탐색해도 같은 경로가 나와 매 초 양보만 반복하게 된다. 이 간격 안에는 다시 양보하지
+	// 않고 NextHopWaitTimeoutSeconds 타임아웃에 맡긴다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "0.1"))
+	float DeadlockYieldCooldownSeconds = 5.f;
+
+	// 버그 수정(사용자 리포트, 2026-08-07 3차) — 경로의 Route[0]은 "지금 서 있는 자리" 앵커라는 전제로
+	// 늘 인덱스 1부터 이동했다. 그런데 마커/대기실에서 출발할 때는 FixedStartWaypoint가 없어 위치 기준
+	// 후보 탐색(Outbound 우선 정렬)이 앵커를 고르고, 그게 로봇의 실제 최근접 노드가 아닐 수 있다
+	// (실측: Atlas-01/Atlas-07이 Atlas-03이 점유 중인 노드를 앵커로 잡음). 그 상태로 인덱스 1부터
+	// 이동하면 실제 위치에서 Route[1]까지 격자를 대각선으로 가로지른다.
+	// 이 반경 안에 있을 때만 "앵커 위에 서 있다"로 보고 건너뛰고, 그 밖이면 Route[0]도 밟아야 할 홉으로
+	// 취급한다. 격자 최소 간격(실측 100)보다 작게 잡아야 옆 노드를 앵커로 오인하지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "1.0"))
+	float WaypointAnchorArrivalRadius = 60.f;
+
+	// 버그 수정(사용자 리포트, 2026-08-07 4차) — FinalHop에서 목적지 코앞까지 갔는데 짝 로봇/작업 대기로
+	// 막힌 경우까지 BlockedTimer 안전망이 전체 경로를 버리게 두면, 마커를 떠나 한 바퀴 돌고 돌아오는
+	// 큰 낭비가 생긴다(실측: Transport-10이 Atlas-04를 기다리다 9홉 우회를 2회 반복). 최종 지점까지
+	// 이 거리 이내면 강제 재탐색을 보류하고 기다린다 — 그 대기는 짝이 작업을 시작하면 자연히 풀리고,
+	// 진짜 도달 불가는 FinalHop 트레이스/MaxFinalHopRerouteAttempts가 따로 잡는다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "0.0"))
+	float FinalHopBlockedRerouteMinDistance = 200.f;
+
+	// 사용자 리포트(2026-08-07 5차) 진단용 — 후보 루프가 가까운 시작점을 제치고 먼 노드를 앵커로 잡았을 때
+	// Warning을 남긴다. 그건 "가까운 후보들에서 목표까지 경로가 없어 루프가 밀렸다" = 그 방향으로 그래프가
+	// 끊겨 있다는 신호다(실측: 남쪽 입고 구역에서 북쪽 출고 구역으로 가는 연결이 없어 모든 아틀라스가
+	// 3900유닛 떨어진 노드를 앵커로 잡고 격자를 무시하고 직행).
+	// 버그 수정(사용자 지적, 2026-08-07 6차) — 처음엔 판정을 **앵커까지의 절대 거리**로 했는데 오탐이었다.
+	// 아틀라스 작업구역은 §8-A대로 자유 이동 영역이라 그래프 노드가 없고, 선반 앞 작업마커에서 가장 가까운
+	// 노드가 선반 양옆의 통합 웨이포인트(Common+In+Out, 아틀라스 전용)라 500~650유닛이 **정상**이다.
+	// 배선을 다 고친 뒤에도 이 경고가 계속 떠서, 진짜 이상을 덮는 소음이 됐다.
+	// "앵커가 멀다"와 "가까운 후보가 실패해서 밀렸다"는 다른 사건이다 — 최근접 시작 후보
+	// (UFactoryWaypointNavigationSubsystem::FindNearestStartCandidate)를 제치고 뽑혔는지로 판정하고,
+	// 이 값은 그 둘의 거리 차 허용치로 쓴다(같은 거리대 안에서 방향 tier로 갈리는 정상 케이스를 봐주려고
+	// 0이 아닌 여유를 둔다).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "0.0"))
+	float WaypointAnchorFallbackWarningDistance = 300.f;
+
+	// 순환 대기 탐지용 — 다음 홉 예약을 기다리는 중이면 그 노드, 아니면 nullptr.
+	AFactoryNavWaypoint* GetAwaitedWaypoint() const;
+
+	// FindPath의 점유 페널티가 "이 노드가 곧 비워질지"를 묻는 데 쓴다. 지나가는 중인 로봇이 점유한
+	// 노드는 잠깐만 기다리면 되지만, 여기 해당하는 상태는 스스로 풀릴 기약이 없어 훨씬 큰 비용을
+	// 매겨 우회를 유도해야 한다(AMSmartFactoryManager::WaypointStalledOccupiedPenaltyRatio).
+	bool IsStalledOnGraph() const;
+
+	// 길 터주기(TryStepAsideFromNode)가 "비켜설 후보가 상대의 진행 경로 위인지" 판단하는 데 쓴다.
+	// 아직 지나지 않은 구간(지금 쥔 노드부터 끝까지)만 본다.
+	bool IsWaypointOnRemainingRoute(const AFactoryNavWaypoint* Waypoint) const;
+
 	// 버그 수정 — 웨이포인트 경로를 따라 이동 중(TravelPhase==TraversingGraph)일 때 새 이동/배정 요청이
 	// 끼어들면, 그 시점에 예약해 쥐고 있던 노드를 반납하지 않고 그냥 내부 상태를 덮어써서 그 노드가
 	// 영구히 "점유됨"으로 남아 그 노드를 지나야 하는 모든 다른 로봇의 경로 탐색이 막히는 광범위한
@@ -410,6 +469,20 @@ private:
 	// 무기한 재시도하는 정상 동작인데, 그 안전망이 끼어들면 지금 막힌 노드 대신 엉뚱한 노드로 튀는
 	// 문제가 재발한다(혼잡한 구간에서 실제 재현) — 이 대기 중에는 안전망이 개입하지 않도록 제외시킨다.
 	bool bIsWaitingForNextHopReservation = false;
+	// 위 대기가 얼마나 이어졌는지(NextHopWaitTimeoutSeconds 판정용). 예약 성공/경로 정리 시 0으로 리셋.
+	float NextHopWaitAccumulatedSeconds = 0.f;
+	// FinalHop 코앞 대기 보류 로그를 정체 한 번당 한 줄로 제한하기 위한 플래그(실측: 한 로봇이 40줄 이상
+	// 반복해 다른 로그를 덮었다). 다시 움직이기 시작하면 false로 돌아간다.
+	bool bLoggedFinalHopBlockedWait = false;
+	// 마지막으로 순환 대기 양보를 한 월드 시간. 양보가 곧 재탐색이라 경로 상태가 초기화되지만, 이 값은
+	// 일부러 초기화하지 않는다 — 그래야 "재탐색해도 같은 외길로 되돌아오는" 구조에서 양보 반복을 막는다.
+	float LastDeadlockYieldWorldTime = -TNumericLimits<float>::Max();
+
+	// 길 터주기로 이동 중인지(TryStepAsideFromNode 참고). 이 경로의 마지막 노드에 도착하면 FinalHop으로
+	// 넘어가는 대신 아래 두 값으로 원래 목표를 다시 계획한다.
+	bool bIsSteppingAside = false;
+	TWeakObjectPtr<AFactoryNavWaypoint> StepAsideResumeTarget;
+	FVector StepAsideResumeFinalHopTarget = FVector::ZeroVector;
 
 	UFactoryWaypointNavigationSubsystem* GetWaypointNavSubsystem() const;
 
@@ -465,6 +538,35 @@ private:
 	// TryExtendLookaheadReservations가 관리 — 현재 실제로 예약을 쥐고 있는 가장 먼 인덱스(WaypointRouteIndex
 	// 이상). 룩어헤드가 아직 못 미쳤으면 WaypointRouteIndex와 같다.
 	int32 WaypointReservedUpToIndex = 0;
+
+	// 버그 수정(사용자 리포트, 2026-08-07 — 마주오는 로봇끼리 서로 밀치고 통과) — 지금 쥐고 있는 예약
+	// 범위는 [WaypointRouteIndex - 1, WaypointReservedUpToIndex]다. 예전엔 도착한 노드를 즉시 반납해
+	// [WaypointRouteIndex, ...]만 쥐었는데, 그러면 A가 1->2로 갈 때 1이 비어 있고 B가 2->1로 갈 때 2가
+	// 비어 있어 **두 로봇이 같은 간선을 반대 방향으로 통과해도 예약 충돌이 전혀 발생하지 않았다**
+	// (자리 맞바꾸기 = swap conflict). 출발 노드를 목표 노드 도착 시점까지 계속 쥐고 있으면 마주 오는
+	// 로봇이 두 노드 중 어느 것도 잡지 못해 구간 진입 자체가 막힌다. 노드만 예약해도 간선 예약과 같은
+	// 효과가 나므로 별도 간선 테이블을 두지 않는다.
+	// 반납은 이 함수 하나로 통일한다 — 반납 시점이 3곳(도착/조기전환/경로포기)에 흩어져 있어 한 곳만
+	// 고치면 바로 어긋난다.
+	void ReleaseWaypointReservations(int32 FromIndex, int32 ToIndex);
+
+	// 버그 수정(사용자 리포트, 2026-08-07) — 트레일링 예약이 정면 통과는 막았지만, 대신 마주친 두 대가
+	// 서로의 노드를 쥔 채 기다리는 교착이 매번 발생하고 해소 수단이 NextHopWaitTimeoutSeconds(8초)
+	// 타임아웃뿐이라 조우 한 번에 8초를 버렸다(실기 로그에서 2-사이클 6쌍 확인). 이건 기다릴 게 아니라
+	// 즉시 감지할 수 있는 상황이다 — "내가 기다리는 노드의 점유자 → 그가 기다리는 노드의 점유자 → ..."
+	// 사슬을 따라가 나로 되돌아오면 순환이다. 순환이면 사슬 전원을 OutCycle에 담고 true.
+	// 사슬 전원이 같은 순환을 관측하므로 각자 같은 판단(해시 최소값이 양보)을 내려 정확히 한 대만 양보한다.
+	bool TryDetectReservationDeadlock(TArray<AFactoryAgentBase*>& OutCycle);
+	// 순환에서 내가 양보 대상일 때 — 1단계로 우회 경로를 다시 짜고, 우회로가 없으면 2단계로 길을 터준다.
+	void YieldForReservationDeadlock(const TArray<AFactoryAgentBase*>& Cycle, AFactoryNavWaypoint* ContestedNode);
+
+	// 사용자 지시(2026-08-07) — 우선순위가 낮은 쪽이 **목표로 가는 경로를 잠시 보류하고 옆으로 비켜서서**
+	// 상대가 지나갈 길을 여는 동작. 예약만 반납하는 양보로는 부족했다(내가 서 있는 자리 자체가 길목이면
+	// 상대는 나를 밀 뿐이다 — 실측: Atlas-03이 Atlas-08을 계속 밀침). 지금 서 있는 노드의 이웃 중
+	// 비어 있고 상대의 남은 경로에도 없는 노드를 골라 "2노드 임시 경로"로 이동하고, 도착하면 원래
+	// 목표로 다시 계획한다(bIsSteppingAside가 그 도착 처리를 FinalHop 대신 재계획으로 돌린다).
+	bool TryStepAsideFromNode(AFactoryNavWaypoint* CurrentNode, const AFactoryNavWaypoint* ContestedNode,
+		const AFactoryAgentBase* Blocker, AFactoryNavWaypoint* ResumeTarget, const FVector& ResumeFinalHopTarget);
 	FVector PendingFinalHopTarget = FVector::ZeroVector;
 	EWaypointTravelPhase TravelPhase = EWaypointTravelPhase::None;
 	// MaxFinalHopRerouteAttempts 카운터. 최종 홉에 실제로 도착하면(TryHandleWaypointRouteArrival) 0으로
