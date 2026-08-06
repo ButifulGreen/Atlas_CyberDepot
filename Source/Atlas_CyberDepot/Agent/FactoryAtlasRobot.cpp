@@ -1456,19 +1456,28 @@ bool AFactoryAtlasRobot::TryGetWorkMarkerLocation(FVector& OutLocation) const
 
 UAnimMontage* AFactoryAtlasRobot::GetShelfGrabMontage(int32 FloorIndex) const
 {
-	// Docs에 없는 구현값 — 선반이 3층 구성이라는 전제(사용자가 설명한 "1층/3층") 하에 0=1층, 2=3층,
-	// 그 사이(1)를 2층으로 본다. 실제 층수가 다르면 이 임계값을 다시 잡아야 한다.
-	if (FloorIndex <= 0)
+	// 버그 수정(사용자 리포트, 2026-08-06) — 예전엔 FloorIndex를 0-based로 보고 (<=0 → 1층, >=2 → 3층,
+	// 나머지 → 2층)으로 갈랐다. 그런데 이 프로젝트의 Floor/SlotIndex는 레벨 마커 컨벤션을 따라 전역
+	// 1-based다(AStorageShelf::ToSlotArrayIndex 주석 참고). 그래서 1층(=1)에 2층 몽타주가, 2층(=2)과
+	// 3층(=3)엔 똑같이 3층 몽타주가 재생됐고 1층 몽타주는 영영 선택되지 않았다.
+	switch (FloorIndex)
 	{
+	case 1:
 		return GrabMontage_Shelf1F;
-	}
-
-	if (FloorIndex >= 2)
-	{
+	case 2:
+		return GrabMontage_Shelf2F;
+	case 3:
 		return GrabMontage_Shelf3F;
+	default:
+		break;
 	}
 
-	return GrabMontage_Shelf2F;
+	// AStorageShelf::NumFloors가 3에서 바뀌면 여기도 같이 늘려야 한다 — 조용히 엉뚱한 층 몽타주를
+	// 재생하는 대신(그게 바로 위 버그였다) 로그로 드러낸다.
+	UE_LOG(LogFactoryDispatch, Error,
+		TEXT("[%s] 선반 그랩 몽타주 선택 실패 — FloorIndex=%d는 1~%d 범위 밖이다. 가장 가까운 층 몽타주로 대체"),
+		*DisplayName, FloorIndex, AStorageShelf::NumFloors);
+	return (FloorIndex < 1) ? GrabMontage_Shelf1F : GrabMontage_Shelf3F;
 }
 
 bool AFactoryAtlasRobot::IsContactPoseFirstGrabMontage(const UAnimMontage* Montage) const
