@@ -171,7 +171,21 @@ void AFactoryTransportRobot::DetachPayloadVisualOnly()
 {
 	if (PayloadItem)
 	{
-		PayloadItem->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		// 재발 방지(2026-08-06) — 예전엔 무조건 DetachFromActor를 걸었다. 아틀라스가 자기 손에 먼저
+		// 부착한 뒤 이 함수를 부르면 그 부착까지 같이 풀려서 물품이 허공에 남는 버그가 있었다
+		// (AFactoryAtlasRobot::TransferItem의 로봇→아틀라스 분기 주석 참고). 호출 순서에 의존하지 않도록,
+		// 아직 내 몸체에 붙어 있을 때만 뗀다.
+		if (PayloadItem->GetAttachParentActor() == this)
+		{
+			PayloadItem->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		}
+		else
+		{
+			UE_LOG(LogFactoryDispatch, Warning,
+				TEXT("[%s] DetachPayloadVisualOnly — 물품(%s)이 이미 내가 아닌 %s에 붙어 있어 해제를 건너뛴다(부기만 정리)"),
+				*DisplayName, *PayloadItem->GetName(),
+				PayloadItem->GetAttachParentActor() ? *PayloadItem->GetAttachParentActor()->GetName() : TEXT("없음"));
+		}
 		PayloadItem = nullptr;
 	}
 }

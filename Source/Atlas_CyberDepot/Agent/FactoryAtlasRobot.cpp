@@ -528,15 +528,21 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 			// 시점에 같이 실행해, 핸드오프 양쪽이 같은 순간에 아이템이 옮겨가 보이게 한다.
 			TWeakObjectPtr<ALogisticsItem> WeakItem = Item;
 			TWeakObjectPtr<AFactoryTransportRobot> WeakRobot = SourceRobot;
+			// 버그 수정(사용자 리포트, 2026-08-06) — 순서가 반대였다. 아틀라스 손에 부착한 직후
+			// DetachPayloadVisualOnly()가 같은 아이템에 DetachFromActor를 걸어 방금 만든 부착을 그대로
+			// 풀어버렸다(그 함수는 "내 소켓에서 뗀다"가 아니라 무조건 부모에서 뗀다). 결과적으로 물품은
+			// 핸드오프 지점 월드 좌표에 그대로 멈춰 아틀라스를 따라가지 않다가, 다음 GrabContact의
+			// SetActorLocation(선반칸/트레이 스냅)에서 순간이동하는 것처럼 보였다.
+			// 로봇 소켓에서 먼저 뗀 다음 아틀라스 손에 붙인다(반대 방향 핸드오프와 동일한 순서).
 			PendingGrabContactAction = [this, WeakItem, WeakRobot]()
 			{
-				if (ALogisticsItem* ResolvedItem = WeakItem.Get())
-				{
-					AttachHeldItem(ResolvedItem);
-				}
 				if (AFactoryTransportRobot* ResolvedRobot = WeakRobot.Get())
 				{
 					ResolvedRobot->DetachPayloadVisualOnly();
+				}
+				if (ALogisticsItem* ResolvedItem = WeakItem.Get())
+				{
+					AttachHeldItem(ResolvedItem);
 				}
 			};
 			PlayGrabMontage(GrabMontage_TransportRobot, SourceRobot->GetItemSocketWorldLocation());
