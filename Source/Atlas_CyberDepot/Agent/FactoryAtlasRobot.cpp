@@ -1104,6 +1104,15 @@ void AFactoryAtlasRobot::ContinueShelfAssignment()
 		return;
 	}
 
+	// 버그 수정(사용자 리포트, 2026-08-05) — HeldItem이 비는 시점은 GrabContact, 즉 몽타주의 **중간**이다
+	// (거기서 재생 방향이 뒤집혀 팔을 당겨오는 절반이 남아 있다). 그것만 기다리면 팔이 아직 뻗은 상태로
+	// 다음 웨이포인트를 향해 출발해버린다. 그랩 동작 전체가 끝날 때까지(bIsReachingForItem 해제 =
+	// 몽타주 왕복 길이만큼 유지되는 IK 홀드) 기다린다. 재시도 틱이 계속 돌므로 해제되면 자연히 진행된다.
+	if (bIsReachingForItem)
+	{
+		return;
+	}
+
 	// 이번 슬롯의 leg 완료 — 남은 슬롯이 있으면 그 위치로, 없으면(RemainingCount<=0) 배정 종료.
 	ResetCurrentLegProgress();
 	if (CurrentAssignment.RemainingCount > 0 && PopNextReservedSlot())
@@ -1212,6 +1221,12 @@ void AFactoryAtlasRobot::ContinueTrayAssignment()
 
 	// 시각 완료(GrabContact가 HeldItem을 비움) 대기 — ContinueShelfAssignment와 동일.
 	if (HeldItem)
+	{
+		return;
+	}
+
+	// 그랩 동작 전체 완료 대기 — ContinueShelfAssignment와 동일한 이유(그쪽 주석 참고).
+	if (bIsReachingForItem)
 	{
 		return;
 	}
