@@ -25,6 +25,8 @@
   - `int32 MaxConcurrentAtlas = 4` (Docs 이탈, 승인됨 — Balance|WorkZone, `00_DesignPrinciples.md` 참고. 원래 "아틀라스 1대 거점 고정"이었으나 실측 튜닝을 위해 에디터 조정 가능한 동시 진입 수로 확장. 1로 두면 기존 동작과 동일)
   - `TArray<TWeakObjectPtr<AFactoryAgentBase>> InboundZoneOccupants` (좌측 구역, `MaxConcurrentAtlas`까지 동시 점유. `TArray<TWeakObjectPtr<T>>`는 UHT가 블루프린트 노출을 지원하지 않아 BlueprintReadOnly 미지정)
   - `TArray<TWeakObjectPtr<AFactoryAgentBase>> OutboundZoneOccupants` (우측 구역, 동일)
+  - `float AtlasWorkDistance`, `float TransportRobotWorkDistance` (Balance|WorkPosition — 슬롯 마커에서 선반 정면축으로 뗀 거리. 입고는 +방향, 출고는 -방향)
+  - `float WorkLocationNavDriftTolerance = 10.f` (Balance|WorkPosition, 사용자 지시 2026-08-06 신규 — 아래 `ValidateWorkLocations()` 판정 임계값)
 - 함수
   - `bool TryReserveInboundZone(AFactoryAtlasRobot* Atlas)` / `void ReleaseInboundZone(AFactoryAgentBase* Atlas)` (버그 수정 — 동시 다수 점유로 바뀌면서 "누가" 반납하는지가 필요해져 `Release*Zone`에 인자 추가)
   - `bool TryReserveOutboundZone(AFactoryAtlasRobot* Atlas)` / `void ReleaseOutboundZone(AFactoryAgentBase* Atlas)`
@@ -37,6 +39,7 @@
   - `int32 GetOccupiedCount() const`
   - `FVector GetAtlasWorkLocation(int32 FloorIndex, int32 SlotIndex, EWorkZoneType ZoneType) const` / `FVector GetTransportRobotWorkLocation(...)` (버그 수정 — 이동 목적지의 Z는 항상 선반 자신의 지상 높이로 고정한다. 아틀라스든 배송로봇이든 슬롯이 몇 층에 있든 항상 같은 지상 높이로 이동하고, 실제 층 높이까지 뻗는 건 IK(`CurrentIKHandTarget`, `GetSlotMarkerTransform`의 원본 Z 그대로 사용)뿐이다 — 배송로봇은 지상 이동체라 애초에 2층·3층 높이까지 갈 수 없다)
   - `void TransferZoneOccupancy(EWorkZoneType ZoneType, AFactoryAtlasRobot* From, AFactoryAtlasRobot* To)` (교대 핸드오프 시 `InboundZoneOccupants`/`OutboundZoneOccupants` 배열에서 From 항목을 To로 원자적 교체. 이 호출은 To가 스테이징 트랜스폼에 도착한 시점에만 발생한다)
+  - `void ValidateWorkLocations() const` (Docs 이탈, 승인됨 — 사용자 지시 2026-08-06. `BeginPlay`에서 모든 칸의 아틀라스/배송로봇 작업 지점을 `ValidateWorkLocationReachable`(모듈 공용, `Atlas_CyberDepot.h`)로 검사해 내비메시 위가 아니거나 수평으로 `WorkLocationNavDriftTolerance`를 넘게 벗어나면 Error 로그. **도입 배경**: `AtlasWorkDistance`가 50이던 시절 캡슐 반경(17)만 보면 충분해 보였지만 실제로는 선반 폭에 가려 아틀라스가 그 지점에 물리적으로 도달할 수 없었고, 증상은 런타임에 "이동은 계속하는데 도착 판정이 안 나는" 형태로만 드러나 원인 규명에 오래 걸렸다(80으로 늘려 해소). 내비메시는 에이전트 반경만큼 장애물에서 깎여 생성되므로 투영 결과가 곧 "로봇 중심이 설 수 있는 자리인가"의 답이다. `ComputeWorkLocation`이 층을 지상 높이로 눌러 같은 칸의 모든 층이 동일 XY가 되므로 1층만 대표로 검사한다. Z 오차는 무시 — 작업 지점 Z는 선반 원점에서 오므로 바닥과 원래 다르다)
 
 ### `FShelfSlot` (USTRUCT)
 - `TWeakObjectPtr<ALogisticsItem> OccupyingItem`
@@ -54,7 +57,8 @@
   - `TWeakObjectPtr<AFactoryAgentBase> WorkZoneOccupant` (아틀라스 전용 점유자 — `GetAtlasWorkLocation()` 접근 시 사용)
   - `TWeakObjectPtr<AFactoryAgentBase> TransportRobotWorkZoneOccupant` (버그 수정 신규 — `GetTransportRobotWorkLocation()`은 트레이당 좌표 하나뿐인데, 원래 이 지점엔 예약이 전혀 없었다. 선반 슬롯은 트립마다 다른 (FloorIndex,SlotIndex)로 자연히 분산되지만, 트레이는 모든 트립이 같은 좌표 하나로 몰려서, 물량이 많아 트립이 연달아 들어오면 두 번째 배송로봇이 첫 번째가 서있는 지점으로 그대로 이동을 시도해 길찾기가 영구 차단될 수 있었다. 실기 테스트로 발견)
   - 버그 수정(설계 변경) — 트레이 진입 시 경유하던 고정 도킹 웨이포인트(`TransportRobotInboundDock`)는 제거됐다. 슬롯/트레이마다 사람이 미리 지정해두는 방식 자체가 취약해, 이제 목표 마커 좌표에 가장 가깝고 실제로 도달 가능한 웨이포인트를 매번 동적으로 찾는다 — 상세는 `08_Navigation.md` §8-B 참고.
-  - `float AtlasWorkDistance`, `float AtlasWorkLateralOffset`, `float TransportRobotWorkDistance`, `float TransportRobotWorkLateralOffset` (Balance — `ItemEndMarker` 기준 작업 위치 = 정면축(Forward) 오프셋(Distance) + 좌우축(Right) 오프셋(LateralOffset), 선반과 달리 좌우 부호 반전 없음. 버그 수정 — 원래 정면축 거리 하나뿐이라 아틀라스/배송로봇이 좌우로 벌어질 방법이 없어, 같은 축 선상에 너무 가깝게 위치하면 내비게이션 충돌 회피가 끼어들어 도착 판정이 간헐적으로 안 나는 문제가 있었다. 좌우 오프셋을 추가해 서로 자리를 벌릴 수 있게 함. 그 이전엔 별도의 `WorkMarker` 컴포넌트를 기준으로 계산했으나, `ItemEndMarker`와 물리적으로 동기화해야 하는 중복 컴포넌트라 레벨에서 둘을 다르게 배치하면 엉뚱한 위치로 이동하는 버그가 있어 `ItemEndMarker` 기준 직접 계산으로 변경하고 `WorkMarker`는 제거)
+  - `float AtlasWorkDistance`, `float TransportRobotWorkDistance` (Balance|WorkPosition — `ItemEndMarker` 기준 작업 위치 = **정면축(Forward) 오프셋 하나뿐**, 선반과 달리 좌우 부호 반전 없음. 버그 수정(사용자 지시 2026-08-05) — 한때 좌우축(Right) 오프셋 프로퍼티(`AtlasWorkLateralOffset`/`TransportRobotWorkLateralOffset`)가 함께 있었으나, 그 값이 들어가는 순간 `ItemEndMarker`·아틀라스·배송로봇 세 점이 일직선에서 벗어난다(실제로 레벨 인스턴스에 100이 걸려 있어 배치가 어긋나 있었다). 작업 지점은 항상 마커 정면 한 축 위에 있어야 하므로 좌우축 자체를 제거해 구조적으로 보장한다. 그 이전엔 별도의 `WorkMarker` 컴포넌트를 기준으로 계산했으나, `ItemEndMarker`와 물리적으로 동기화해야 하는 중복 컴포넌트라 레벨에서 둘을 다르게 배치하면 엉뚱한 위치로 이동하는 버그가 있어 `ItemEndMarker` 기준 직접 계산으로 변경하고 `WorkMarker`는 제거)
+  - `float WorkLocationNavDriftTolerance = 10.f` (Balance|WorkPosition, 사용자 지시 2026-08-06 신규 — `BeginPlay`에서 두 작업 지점을 `ValidateWorkLocationReachable`로 검사할 때의 임계값. 선반 쪽 `ValidateWorkLocations()` 항목과 동일한 취지·동일한 헬퍼. 트레이는 지금까지 이 문제가 없었지만 같은 방식으로 거리를 계산하므로 값이 바뀌면 똑같이 도달 불가에 빠질 수 있다)
   - `USceneComponent* ItemStartMarker`, `USceneComponent* ItemEndMarker` (5단계 후속 신규 — 물품이 처음 텔레포트되는 지점과 컨베이어가 멈추는 지점은 서로 다른 지점이라 분리. 기존 `TrayLength`로 끝점을 역산하던 방식은 제거)
 - 함수
   - `bool TryReserveWorkZone(AFactoryAgentBase* Agent)` / `void ReleaseWorkZone()` (아틀라스 전용)
