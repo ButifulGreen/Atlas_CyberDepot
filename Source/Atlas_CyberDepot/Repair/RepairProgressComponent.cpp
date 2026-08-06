@@ -47,8 +47,9 @@ void URepairProgressComponent::JoinRepair(AFactoryAgentBase* Repairer)
 
 	ActiveRepairers.Add(Repairer);
 	UpdateTickEnabledForRepairers();
+	const AFactoryAgentBase* OwnerAgent = Cast<AFactoryAgentBase>(GetOwner());
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s가 %s 정비에 합류 — 진행 시작(참여 인원 %d명)"),
-		*Repairer->GetName(), GetOwner() ? *GetOwner()->GetName() : TEXT("?"), GetValidRepairerCount());
+		*Repairer->DisplayName, OwnerAgent ? *OwnerAgent->DisplayName : TEXT("?"), GetValidRepairerCount());
 }
 
 void URepairProgressComponent::LeaveRepair(AFactoryAgentBase* Repairer)
@@ -64,8 +65,9 @@ void URepairProgressComponent::LeaveRepair(AFactoryAgentBase* Repairer)
 	});
 
 	UpdateTickEnabledForRepairers();
+	const AFactoryAgentBase* OwnerAgent = Cast<AFactoryAgentBase>(GetOwner());
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s가 %s 정비에서 이탈(잔여 참여 인원 %d명)"),
-		*Repairer->GetName(), GetOwner() ? *GetOwner()->GetName() : TEXT("?"), GetValidRepairerCount());
+		*Repairer->DisplayName, OwnerAgent ? *OwnerAgent->DisplayName : TEXT("?"), GetValidRepairerCount());
 }
 
 int32 URepairProgressComponent::GetValidRepairerCount() const
@@ -114,7 +116,7 @@ void URepairProgressComponent::TickRepairProgress(float DeltaTime)
 		if (NewStep > PrevStep)
 		{
 			UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 수리 진행률 %.0f%% (참여 인원 %d명)"),
-				*Owner->GetName(), RepairProgress / TargetDuration * 100.f, RepairerCount);
+				*Owner->DisplayName, RepairProgress / TargetDuration * 100.f, RepairerCount);
 		}
 	}
 
@@ -133,12 +135,31 @@ void URepairProgressComponent::OnRepairCompleted()
 	}
 
 	// OperationCount를 넉넉한 값만큼 감쇠시켜 0으로 리셋 (INT32_MAX를 직접 빼면 부호있는 정수 오버플로 위험이 있어
-	// 실제로 도달할 수 없는 값이지만 안전한 큰 상수를 사용)
+	// 실제로 도달할 수 없는 값이지만 안전한 큰 상수를 사용). 이건 QuickCheck의 목적 그 자체라 항상 수행한다.
 	Owner->ApplyRestDecay(1000000);
-	Owner->ResumeAfterRepair();
 
-	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 완료 — Broken 해제, CurrentState=%s로 복귀"),
-		*Owner->GetName(), *UEnum::GetValueAsString(Owner->CurrentState));
+	// 버그 수정(사용자 리포트, 2026-08-06) — 예전엔 ResumeAfterRepair를 무조건 불렀다. 하지만 두 정비
+	// 유형은 성격이 다르다(AMSmartFactoryManager: 대상이 Broken이면 FullRepair, 아니면 QuickCheck):
+	// FullRepair는 고장나 멈춰 선 로봇이 대상이지만, QuickCheck는 정상 가동 중인 로봇이 대상이고 대상의
+	// 상태를 전혀 바꾸지 않는다. 즉 QuickCheck에는 되돌릴 상태가 애초에 없다.
+	// 그런데도 복귀를 호출하면, NPC가 대기실로 걸어오는 사이 그 로봇이 새 배정을 받아 출발한 경우
+	// AFactoryAtlasRobot::ResumeAfterRepair가 CurrentAssignment만 보고 Working으로 덮어써버린다.
+	// 그 결과 이동 중인데 CurrentState가 Working이 되어 OnWorkingTick이 그래프 이동 도중에 작업을
+	// 시작했다(실측: Atlas-05가 홉 3/14 통과 중 Moving -> Working 전환). 배정을 받은 뒤 NPC가 도착하는
+	// 타이밍에만 걸려서 간헐적으로 보였다.
+	// 정비 때문에 실제로 멈춰 있던 경우(Broken)만 복귀시킨다.
+	if (Owner->CurrentState == EAgentState::Broken)
+	{
+		Owner->ResumeAfterRepair();
+
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 완료 — Broken 해제, CurrentState=%s로 복귀"),
+			*Owner->DisplayName, *UEnum::GetValueAsString(Owner->CurrentState));
+	}
+	else
+	{
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 완료(QuickCheck) — 멈춘 적이 없어 상태 복귀 생략, CurrentState=%s 유지"),
+			*Owner->DisplayName, *UEnum::GetValueAsString(Owner->CurrentState));
+	}
 
 	AMSmartFactoryManager* Manager = Owner->GetWorld() ? Owner->GetWorld()->GetGameState<AMSmartFactoryManager>() : nullptr;
 
@@ -175,7 +196,7 @@ void URepairProgressComponent::OnRepairCompleted()
 			continue;
 		}
 
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 종료 — 사무실로 복귀"), *NPC->GetName());
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 종료 — 사무실로 복귀"), *NPC->DisplayName);
 		NPC->ReturnToOfficeRoom();
 	}
 
