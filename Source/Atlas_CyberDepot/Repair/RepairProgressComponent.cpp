@@ -47,8 +47,9 @@ void URepairProgressComponent::JoinRepair(AFactoryAgentBase* Repairer)
 
 	ActiveRepairers.Add(Repairer);
 	UpdateTickEnabledForRepairers();
+	const AFactoryAgentBase* OwnerAgent = Cast<AFactoryAgentBase>(GetOwner());
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s가 %s 정비에 합류 — 진행 시작(참여 인원 %d명)"),
-		*Repairer->GetName(), GetOwner() ? *GetOwner()->GetName() : TEXT("?"), GetValidRepairerCount());
+		*Repairer->DisplayName, OwnerAgent ? *OwnerAgent->DisplayName : TEXT("?"), GetValidRepairerCount());
 }
 
 void URepairProgressComponent::LeaveRepair(AFactoryAgentBase* Repairer)
@@ -64,8 +65,9 @@ void URepairProgressComponent::LeaveRepair(AFactoryAgentBase* Repairer)
 	});
 
 	UpdateTickEnabledForRepairers();
+	const AFactoryAgentBase* OwnerAgent = Cast<AFactoryAgentBase>(GetOwner());
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s가 %s 정비에서 이탈(잔여 참여 인원 %d명)"),
-		*Repairer->GetName(), GetOwner() ? *GetOwner()->GetName() : TEXT("?"), GetValidRepairerCount());
+		*Repairer->DisplayName, OwnerAgent ? *OwnerAgent->DisplayName : TEXT("?"), GetValidRepairerCount());
 }
 
 int32 URepairProgressComponent::GetValidRepairerCount() const
@@ -114,7 +116,7 @@ void URepairProgressComponent::TickRepairProgress(float DeltaTime)
 		if (NewStep > PrevStep)
 		{
 			UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 수리 진행률 %.0f%% (참여 인원 %d명)"),
-				*Owner->GetName(), RepairProgress / TargetDuration * 100.f, RepairerCount);
+				*Owner->DisplayName, RepairProgress / TargetDuration * 100.f, RepairerCount);
 		}
 	}
 
@@ -138,7 +140,7 @@ void URepairProgressComponent::OnRepairCompleted()
 	Owner->ResumeAfterRepair();
 
 	UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 완료 — Broken 해제, CurrentState=%s로 복귀"),
-		*Owner->GetName(), *UEnum::GetValueAsString(Owner->CurrentState));
+		*Owner->DisplayName, *UEnum::GetValueAsString(Owner->CurrentState));
 
 	AMSmartFactoryManager* Manager = Owner->GetWorld() ? Owner->GetWorld()->GetGameState<AMSmartFactoryManager>() : nullptr;
 
@@ -175,7 +177,7 @@ void URepairProgressComponent::OnRepairCompleted()
 			continue;
 		}
 
-		UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 종료 — 사무실로 복귀"), *NPC->GetName());
+		UE_LOG(LogFactoryDispatch, Log, TEXT("[Repair] %s 정비 종료 — 사무실로 복귀"), *NPC->DisplayName);
 		NPC->ReturnToOfficeRoom();
 	}
 
