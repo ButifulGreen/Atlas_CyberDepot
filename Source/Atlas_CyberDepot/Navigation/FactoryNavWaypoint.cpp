@@ -56,6 +56,12 @@ bool AFactoryNavWaypoint::IsOccupiedBy(const AFactoryAgentBase* Agent) const
 	return Occupant.Get() == Agent;
 }
 
+FString AFactoryNavWaypoint::GetOccupantName() const
+{
+	const AFactoryAgentBase* Agent = Occupant.Get();
+	return Agent ? Agent->DisplayName : TEXT("없음");
+}
+
 bool AFactoryNavWaypoint::IsUsableBy(EActorType AgentType) const
 {
 	return (AllowedAgentTypes & (1 << static_cast<int32>(AgentType))) != 0;
@@ -127,6 +133,13 @@ void AFactoryNavWaypoint::DrawDebugVisualization()
 	const FVector Location = GetActorLocation();
 	const float Lifetime = DebugDrawIntervalSeconds * 1.1f;
 	DrawDebugSphere(World, Location, 30.f, 8, NodeColor, false, Lifetime);
+
+	// 사용자 요청(2026-08-07) — 색만으로는 "점유됨"까지만 알 수 있어 예약 경합을 추적할 수 없었다.
+	// 점유 중일 때만 점유자 이름을 노드 위에 띄운다(비어 있을 땐 425개 전부에 글자가 뜨면 화면이 못 쓰게 된다).
+	if (IsOccupied())
+	{
+		DrawDebugString(World, Location + FVector(0.f, 0.f, 60.f), GetOccupantName(), nullptr, NodeColor, Lifetime, true);
+	}
 
 	for (const TObjectPtr<AFactoryNavWaypoint>& Neighbor : ConnectedWaypoints)
 	{

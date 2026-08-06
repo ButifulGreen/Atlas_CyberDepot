@@ -83,6 +83,13 @@ public:
 	bool IsOccupied() const;
 	bool IsOccupiedBy(const AFactoryAgentBase* Agent) const;
 
+	// 사용자 요청(2026-08-07) — 예약 경합을 추적하려면 "누가 쥐고 있는지"가 로그와 화면 양쪽에 필요하다.
+	// 비어 있으면 "없음". 점유자의 DisplayName을 쓴다(내부 오브젝트 이름이 아니라 Atlas-03 형태).
+	FString GetOccupantName() const;
+
+	// 순환 대기 탐지(AFactoryAgentBase::TryDetectReservationDeadlock)가 대기 사슬을 따라가는 데 쓴다.
+	AFactoryAgentBase* GetOccupant() const { return Occupant.Get(); }
+
 	// AgentType이 이 웨이포인트를 경로 탐색 후보로 쓸 수 있는지. Common은 전부 허용,
 	// TransportRobotInbound/Outbound는 EActorType::TransportRobot만 허용.
 	bool IsUsableBy(EActorType AgentType) const;
