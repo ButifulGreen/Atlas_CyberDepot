@@ -251,6 +251,11 @@ public:
 	// 도착 후 행동(TransferItem 등)을 트리거한다. 6단계 오케스트레이션 레이어에서 신규 추가.
 	virtual void OnArrivedAtDestination() {}
 
+	// 사용자 리포트(2026-08-05) — 그랩이 엉뚱한 위치에서 트리거되는 원인을 좁히려면 그 순간 그래프 이동이
+	// 어느 단계였는지가 필요하다. 읽기 전용 접근자(파생 클래스의 상시 진단 로그가 참조 — 진단 코드 정리
+	// 시 같이 지우면 EnsureAtWorkLocationOrReapproach가 깨진다).
+	EWaypointTravelPhase GetTravelPhase() const { return TravelPhase; }
+
 	// 사용자 지시(2026-08-05) — 제자리 회전이 목표 각도에 도달한 순간 Tick이 호출한다. 아틀라스가
 	// override해 "대상을 바라본 뒤에" 미뤄둔 그랩 몽타주를 시작하는 데 쓴다. 이동 재요청이 걸린
 	// 회전(TryBeginTurnInPlaceBeforeMoving)에서도 호출되지만, 보류된 작업이 없으면 아무 일도 안 한다.

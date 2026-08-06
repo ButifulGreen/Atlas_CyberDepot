@@ -17,6 +17,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Navigation/PathFollowingComponent.h"
 
 AFactoryAtlasRobot::AFactoryAtlasRobot()
 {
@@ -323,6 +324,11 @@ bool AFactoryAtlasRobot::TransferItem(AActor* Source, AActor* Destination)
 		UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] TransferItem 재진입 거부 — 이전 그랩/배치가 아직 GrabContact 대기 중"), *DisplayName);
 		return false;
 	}
+
+	// (2026-08-06) 한때 여기에 "이동 중 거부"와 "작업 지점 이탈 거부" 두 가드가 있었다. TransferItem은
+	// 장부를 옮기는 함수라 false를 돌려주는 것 말고 흐름을 되돌릴 수단이 없어, 이탈이 확인돼도 재접근을
+	// 걸지 못하고 같은 거부만 무한 반복했다(영구 정지). 두 판정은 "지금 작업을 시작해도 되는가"라는
+	// 흐름 조건이므로 호출부의 EnsureAtWorkLocationOrReapproach()로 옮겼다.
 
 	// 버그 수정 — RemainingCount 감소는 "이 유닛이 이 아틀라스의 책임을 떠나는" 순간(Destination 분기의
 	// 성공 시점)에만 여기서 직접 처리한다. 호출부가 결과를 확인 안 하고 별도로 감소시키던 방식은
@@ -1017,6 +1023,11 @@ void AFactoryAtlasRobot::ContinueShelfAssignment()
 		return;
 	}
 
+	if (!EnsureAtWorkLocationOrReapproach())
+	{
+		return;
+	}
+
 	const bool bEmit = (CurrentAssignment.ZoneType == EWorkZoneType::ShelfOutboundZone);
 	const FGuid TripTaskID = PendingSlotReservation.TripTaskID;
 
@@ -1122,6 +1133,11 @@ void AFactoryAtlasRobot::ContinueTrayAssignment()
 	{
 		UE_LOG(LogFactoryDispatch, Warning, TEXT("[%s] ContinueTrayAssignment 중단 — Tray=%s, PendingSlotReservation.bIsValid=%s"),
 			*DisplayName, Tray ? TEXT("있음") : TEXT("없음"), PendingSlotReservation.bIsValid ? TEXT("true") : TEXT("false"));
+		return;
+	}
+
+	if (!EnsureAtWorkLocationOrReapproach())
+	{
 		return;
 	}
 
@@ -1323,6 +1339,73 @@ FRotator AFactoryAtlasRobot::GetCarriedItemRightHandRotation() const
 FRotator AFactoryAtlasRobot::GetCarriedItemLeftHandRotation() const
 {
 	return BuildLevelledHandRotation(LeftHandYawSourceBone, CarriedItemLeftHandRotationOffset);
+}
+
+bool AFactoryAtlasRobot::EnsureAtWorkLocationOrReapproach()
+{
+	// 사용자 리포트(2026-08-05~06) — 작업 지점에 도착하지 않았는데 그랩이 트리거되는 사례가 있었다.
+	// 판정 자체는 TransferItem 안에 있었지만 거기서는 거부밖에 못 해서, 회피에 밀려 지점을 벗어나면
+	// 복구 없이 그대로 굳었다. 여기서는 재접근까지 책임진다.
+	const AFactoryAIController* AIController = Cast<AFactoryAIController>(GetController());
+	if (AIController && AIController->GetMoveStatus() == EPathFollowingStatus::Moving)
+	{
+		// 이동 중 — 도착하면 OnArrivedAtDestination이 정상 경로로 다시 태우므로 재접근을 걸 필요가 없다.
+		// 정상 흐름이면 이동 중엔 CurrentState가 Moving이라 OnWorkingTick 자체가 안 돈다. 여기 걸렸다는
+		// 것은 Working인 채로 경로가 발급됐다는 뜻이므로 원인 규명용으로 Warning을 남긴다(미해결).
+		UE_LOG(LogFactoryDispatch, Warning,
+			TEXT("[%s] 작업 시작 보류 — 아직 이동 중(CurrentState=%d, TravelPhase=%d). 도착 후 재시도한다"),
+			*DisplayName, static_cast<int32>(CurrentState), static_cast<int32>(GetTravelPhase()));
+		return false;
+	}
+
+	FVector ExpectedWorkLocation;
+	if (!TryGetAtlasWorkLocation(ExpectedWorkLocation))
+	{
+		// 산출 불가(사유 로그는 TryGetAtlasWorkLocation이 남긴다) — 검증을 건너뛰고 기존 흐름을 유지한다.
+		return true;
+	}
+
+	const float DistanceToWorkLocation = FVector::Dist2D(GetActorLocation(), ExpectedWorkLocation);
+	if (DistanceToWorkLocation <= GrabWorkLocationToleranceRadius)
+	{
+		return true;
+	}
+
+	UE_LOG(LogFactoryDispatch, Warning,
+		TEXT("[%s] 작업 지점에서 %.1f 이탈(허용 %.1f) — 재접근 요청. 현재=%s, 작업지점=%s"),
+		*DisplayName, DistanceToWorkLocation, GrabWorkLocationToleranceRadius,
+		*GetActorLocation().ToString(), *ExpectedWorkLocation.ToString());
+
+	// Moving으로 내려야 OnWorkingTick이 멈춘다 — 안 그러면 ZoneRetryIntervalSeconds마다 경로를 중복
+	// 발급한다. 도착하면 OnArrivedAtDestination이 다시 Working으로 올려 여기서부터 이어진다.
+	SetState(EAgentState::Moving);
+	TryRequestWaypointRoute(nullptr, ExpectedWorkLocation);
+	return false;
+}
+
+bool AFactoryAtlasRobot::TryGetAtlasWorkLocation(FVector& OutLocation) const
+{
+	if (const AHorizontalTray* Tray = Cast<AHorizontalTray>(CurrentAssignment.TargetZoneOwner.Get()))
+	{
+		OutLocation = Tray->GetAtlasWorkLocation();
+		return true;
+	}
+
+	if (const AStorageShelf* Shelf = Cast<AStorageShelf>(CurrentAssignment.TargetZoneOwner.Get()))
+	{
+		if (!PendingSlotReservation.bIsValid)
+		{
+			// 슬롯 정보가 없으면 어느 지점에 서 있어야 하는지 특정할 수 없다 — 위치 검증을 건너뛴다
+			// (호출부의 다른 가드가 이 상태를 이미 걸러낸다).
+			UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] 작업 지점 위치 검증 생략 — 선반 접근인데 진행 중인 슬롯 정보가 없음"), *DisplayName);
+			return false;
+		}
+		OutLocation = Shelf->GetAtlasWorkLocation(PendingSlotReservation.FloorIndex, PendingSlotReservation.SlotIndex, CurrentAssignment.ZoneType);
+		return true;
+	}
+
+	UE_LOG(LogFactoryDispatch, Log, TEXT("[%s] 작업 지점 위치 검증 생략 — TargetZoneOwner가 Tray도 Shelf도 아님"), *DisplayName);
+	return false;
 }
 
 bool AFactoryAtlasRobot::TryGetWorkMarkerLocation(FVector& OutLocation) const
