@@ -43,7 +43,8 @@
 
 > **주문 처리 순서 비고**: `UDeliveryOrderSubsystem::TryAcceptOrder`가 서버 게임스레드에서 검색→상태 전환까지 단일 호출로 원자적으로 처리되므로 먼저 도달한 요청만 성공하고 나머지는 즉시 실패한다. 별도의 타임스탬프 큐잉/락 로직은 두지 않는다. (2026-07-25) 실물 키오스크/MQTT 경로는 폐기되어 인게임 RPC 경로만 남았다 — `Docs/14_OpenIssues.md` 참고.
 
-### `AFactoryGameMode` (AGameMode)
+### `AFactoryGameMode` (AGameModeBase)
+- **버그 수정(2026-08-06) — 원래 `AGameMode`였으나 `AGameModeBase`로 변경.** `GameStateClass`인 `AMSmartFactoryManager`가 `AGameStateBase` 파생이라, 엔진이 시작 시 `Mixing AGameStateBase with AGameMode is not compatible` Error를 냈다(`AGameMode`가 굴리는 `MatchState`를 복제해둘 자리가 `AGameStateBase`엔 없다). 이 프로젝트는 라운드/승패 없이 상시 가동되는 시뮬레이터라 매치 상태 머신을 쓰지 않으므로(`ReadyToStartMatch`/`HandleMatchHasStarted` 등을 하나도 override하지 않고 생성자에서 클래스 3종만 지정), GameState를 `AGameState`로 올리는 대신 GameMode를 내려 맞췄다. 안 쓰는 상태 머신이 따라오지 않고, 이미 파생 블루프린트(`BP_MSmartFactoryManager_C`)가 있는 `AMSmartFactoryManager`의 리페어런팅도 피할 수 있다.
 - `DefaultPawnClass = AFactorySpectatorPawn`
 - `PlayerControllerClass = AFactoryPlayerController`
 - `GameStateClass = AMSmartFactoryManager` (7단계까지 어떤 GameMode에도 연결된 적 없던 기존 클래스를 처음 연결)
