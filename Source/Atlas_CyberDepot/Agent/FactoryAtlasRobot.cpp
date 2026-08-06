@@ -93,6 +93,9 @@ void AFactoryAtlasRobot::ResumeAfterRepair()
 	// ZoneRetryIntervalSeconds 재시도 루프가 ContinueShelfAssignment/ContinueTrayAssignment를 다시
 	// 호출해주는데, 이 함수들은 PendingSlotReservation/HeldItem을 보고 재진입 안전하게 이어서 처리하도록
 	// 이미 설계돼 있다(원래는 Idle로 빠져 OnWorkingTick 자체가 다시 호출되지 않아 영영 멈춰있었다).
+	// 전제(2026-08-06) — 이 함수는 URepairProgressComponent::OnRepairCompleted가 "대상이 Broken이었을
+	// 때만" 호출한다. 그 가드를 없애면 QuickCheck(멈추지 않는 정비) 완료 시 이동 중인 로봇까지 Working으로
+	// 덮어써 그래프 이동 도중 작업이 시작된다 — 그쪽 주석 참고.
 	if (CurrentAssignment.IsValid())
 	{
 		SetState(EAgentState::Working);

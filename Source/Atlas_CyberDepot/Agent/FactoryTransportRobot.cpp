@@ -90,6 +90,9 @@ void AFactoryTransportRobot::ResumeAfterRepair()
 	// 없고 그냥 Working 상태로 파킹해 아틀라스의 TransferItem을 기다리는 구조라(OnArrivedAtDestination
 	// 주석 참고), Working으로만 돌아가면 아틀라스 쪽 FindWaitingTransportRobot(CurrentState==Working
 	// 요구)이 다시 찾아낸다. 원래는 Idle로 빠져 서로 영영 못 찾았다.
+	// 전제(2026-08-06) — 이 함수는 URepairProgressComponent::OnRepairCompleted가 "대상이 Broken이었을
+	// 때만" 호출한다. 그 가드를 없애면 QuickCheck(멈추지 않는 정비) 완료 시 이동 중인 로봇까지 Working으로
+	// 덮어써버린다 — 그쪽 주석 참고.
 	if (CurrentTask.IsValid())
 	{
 		SetState(EAgentState::Working);
