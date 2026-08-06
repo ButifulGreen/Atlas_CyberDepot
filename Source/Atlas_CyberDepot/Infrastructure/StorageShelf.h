@@ -100,6 +100,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition")
 	float TransportRobotWorkDistance = 300.f;
 
+	// 사용자 지시(2026-08-06) — 위 두 거리가 너무 짧으면 작업 지점이 선반 폭 안쪽에 찍혀 로봇이 물리적으로
+	// 도달할 수 없다(실측: 50이면 불가, 80이면 가능). 시작 시 각 지점을 내비메시에 투영해 이 값보다 많이
+	// 벗어나면 Error를 남긴다 — 런타임에 원인 불명으로 굳는 대신 레벨 로드 직후에 드러나게 한다.
+	// 최종 홉 도착 반경이 1cm라 사실상 오차가 없어야 하지만, 내비메시 타일 해상도만큼의 오차는 정상이라 여유를 둔다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition", meta = (ClampMin = "0.0"))
+	float WorkLocationNavDriftTolerance = 10.f;
+
 	// 지정한 (FloorIndex, SlotIndex) 마커의 월드 트랜스폼. 마커를 못 찾으면 선반 자신의 트랜스폼으로 대체.
 	FTransform GetSlotMarkerTransform(int32 FloorIndex, int32 SlotIndex) const;
 
@@ -138,6 +145,9 @@ private:
 	static int32 ToSlotArrayIndex(int32 FloorIndex, int32 SlotIndex);
 
 	FVector ComputeWorkLocation(const FVector& MarkerLocation, EWorkZoneType ZoneType, float DepthOffset) const;
+
+	// 모든 칸의 아틀라스/배송로봇 작업 지점이 내비메시 위에 있는지 시작 시 한 번 검사(WorkLocationNavDriftTolerance 참고).
+	void ValidateWorkLocations() const;
 
 	// BeginPlay에서 자식 컴포넌트 중 UStorageSlotMarkerComponent만 모아 캐싱
 	UPROPERTY()

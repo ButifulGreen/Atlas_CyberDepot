@@ -7,6 +7,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "DrawDebugHelpers.h"
+#include "Atlas_CyberDepot.h"
 
 AHorizontalTray::AHorizontalTray()
 {
@@ -26,6 +27,15 @@ AHorizontalTray::AHorizontalTray()
 void AHorizontalTray::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (!ItemEndMarker)
+	{
+		UE_LOG(LogFactoryDispatch, Error, TEXT("[Tray] %s ItemEndMarker가 없음 — 작업 지점 계산 불가"), *GetName());
+		return;
+	}
+
+	ValidateWorkLocationReachable(this, GetAtlasWorkLocation(), GetName(), TEXT("아틀라스 작업 지점"), WorkLocationNavDriftTolerance);
+	ValidateWorkLocationReachable(this, GetTransportRobotWorkLocation(), GetName(), TEXT("배송로봇 작업 지점"), WorkLocationNavDriftTolerance);
 }
 
 FVector AHorizontalTray::ComputeWorkLocation(float DepthOffset) const

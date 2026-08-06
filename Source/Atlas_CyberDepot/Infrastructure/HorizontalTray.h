@@ -71,6 +71,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition")
 	float TransportRobotWorkDistance = 300.f;
 
+	// 사용자 지시(2026-08-06) — 선반과 동일한 검증(그쪽 주석 참고). 트레이는 지금까지 문제가 없었지만
+	// 같은 방식으로 거리를 계산하므로 값이 바뀌면 똑같이 도달 불가에 빠질 수 있다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition", meta = (ClampMin = "0.0"))
+	float WorkLocationNavDriftTolerance = 10.f;
+
 	// 사용자 지시(2026-08-05) — 트레이엔 작업 지점을 나타내는 실제 컴포넌트가 없다(ItemEndMarker에서
 	// 계산으로 뽑는다). 그래서 레벨에서 눈으로 확인할 방법이 없어, 웨이포인트와 같은 방식의 디버그
 	// 드로우를 붙인다. 트레이 수는 적어 웨이포인트처럼 별도 타이머를 둘 필요 없이 기존 Tick에서 그린다.
@@ -94,6 +99,7 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void Tick(float DeltaTime) override;
+	// 작업 지점 도달 가능성 검증(ValidateWorkLocationReachable)을 시작 시 한 번 수행한다.
 	virtual void BeginPlay() override;
 
 private:

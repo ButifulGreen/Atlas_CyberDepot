@@ -19,10 +19,36 @@ void AIdleWaitingZone::BeginPlay()
 	Super::BeginPlay();
 
 	GetComponents<UParkingSlotMarkerComponent>(ParkingMarkers);
+	ValidateParkingSlots();
 
 	if (HasAuthority())
 	{
 		GetWorldTimerManager().SetTimer(RestDecayTimerHandle, this, &AIdleWaitingZone::OnRestDecayInterval, RestDecayIntervalSeconds, true);
+	}
+}
+
+void AIdleWaitingZone::ValidateParkingSlots() const
+{
+	// 주차 슬롯 마커 위치가 곧 이동 목적지다(TryHeadToIdleZone → GetHomeSlotTransform). 선반/트레이의
+	// 작업 지점과 완전히 같은 성질이므로 같은 헬퍼로 검사한다.
+	TArray<TPair<int32, FVector>> SlotLocations;
+	GetParkingSlotLocations(SlotLocations);
+
+	int32 FailureCount = 0;
+	for (const TPair<int32, FVector>& Slot : SlotLocations)
+	{
+		if (!ValidateWorkLocationReachable(this, Slot.Value, GetName(),
+			FString::Printf(TEXT("%d번 주차 슬롯"), Slot.Key), SlotNavDriftTolerance))
+		{
+			++FailureCount;
+		}
+	}
+
+	if (FailureCount > 0)
+	{
+		UE_LOG(LogFactoryDispatch, Error,
+			TEXT("[Nav] %s 주차 슬롯 검증 실패 %d/%d건 — 해당 슬롯을 배정받은 로봇은 대기실에 도착하지 못하고 최종 홉 재탐색만 반복하게 된다. 마커 위치 점검 필요"),
+			*GetName(), FailureCount, SlotLocations.Num());
 	}
 }
 

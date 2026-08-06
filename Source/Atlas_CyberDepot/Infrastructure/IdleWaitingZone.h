@@ -66,6 +66,13 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	EZoneMaintenanceState MaintenanceState = EZoneMaintenanceState::Idle;
 
+	// 사용자 리포트(2026-08-06) — 선반/트레이 작업 지점에 붙인 도달 가능성 검증을 주차 슬롯에도 적용한다.
+	// 실기에서 배송로봇 2대가 자기 홈 슬롯에 영영 도달하지 못하고 최종 홉 재탐색만 반복했다(사이클 자체는
+	// 유휴 로봇만 관련돼 멀쩡했지만 Error 로그가 계속 쌓였다). 마커가 벽/기둥 안쪽이거나 내비메시 밖이면
+	// 시작 시점에 드러나게 한다. 판정 기준은 AStorageShelf::WorkLocationNavDriftTolerance와 동일.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WorkPosition", meta = (ClampMin = "0.0"))
+	float SlotNavDriftTolerance = 10.f;
+
 	// 버그 수정(회피 재설계) — 고정 AccessWaypoint 하나로 진입/이탈을 다 처리하면 두 방향 트래픽이
 	// 같은 노드로 몰린다. 선반/트레이와 동일한 원칙으로 전환 — 이 대기실 전용 고정 참조를 없애고,
 	// TryHeadToIdleZone(진입)/AcceptStationAssignment 등(이탈) 둘 다 목표 마커 기준 최근접 도달가능
@@ -101,6 +108,9 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
+	// 모든 주차 슬롯 마커가 내비메시 위에 있는지 시작 시 한 번 검사(SlotNavDriftTolerance 참고).
+	void ValidateParkingSlots() const;
+
 	// BeginPlay에서 자식 컴포넌트 중 UParkingSlotMarkerComponent만 모아 캐싱(StorageShelf::SlotMarkers와 동일 패턴).
 	UPROPERTY()
 	TArray<TObjectPtr<UParkingSlotMarkerComponent>> ParkingMarkers;

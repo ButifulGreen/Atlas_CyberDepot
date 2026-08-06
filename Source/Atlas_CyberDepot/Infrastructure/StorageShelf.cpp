@@ -19,6 +19,42 @@ void AStorageShelf::BeginPlay()
 	Super::BeginPlay();
 
 	GetComponents<UStorageSlotMarkerComponent>(SlotMarkers);
+	ValidateWorkLocations();
+}
+
+void AStorageShelf::ValidateWorkLocations() const
+{
+	// ComputeWorkLocation이 층(Z)을 버리고 선반 원점 높이로 눌러버리므로, 같은 SlotIndex의 모든 층은
+	// 작업 지점 XY가 완전히 동일하다. 층마다 검사하면 같은 경고가 NumFloors배로 찍힐 뿐이라 1층만 본다.
+	constexpr int32 RepresentativeFloorIndex = 1;
+
+	int32 FailureCount = 0;
+	for (int32 SlotIndex = 1; SlotIndex <= NumSlotsPerFloor; ++SlotIndex)
+	{
+		for (const EWorkZoneType ZoneType : { EWorkZoneType::ShelfInboundZone, EWorkZoneType::ShelfOutboundZone })
+		{
+			const TCHAR* ZoneName = (ZoneType == EWorkZoneType::ShelfInboundZone) ? TEXT("Inbound") : TEXT("Outbound");
+
+			if (!ValidateWorkLocationReachable(this, GetAtlasWorkLocation(RepresentativeFloorIndex, SlotIndex, ZoneType), GetName(),
+				FString::Printf(TEXT("%s %d번 칸 아틀라스 작업 지점"), ZoneName, SlotIndex), WorkLocationNavDriftTolerance))
+			{
+				++FailureCount;
+			}
+
+			if (!ValidateWorkLocationReachable(this, GetTransportRobotWorkLocation(RepresentativeFloorIndex, SlotIndex, ZoneType), GetName(),
+				FString::Printf(TEXT("%s %d번 칸 배송로봇 작업 지점"), ZoneName, SlotIndex), WorkLocationNavDriftTolerance))
+			{
+				++FailureCount;
+			}
+		}
+	}
+
+	if (FailureCount > 0)
+	{
+		UE_LOG(LogFactoryDispatch, Error,
+			TEXT("[Nav] %s 작업 지점 검증 실패 %d건 — 해당 칸에 배정된 로봇은 도착하지 못하고 재탐색만 반복하게 된다. AtlasWorkDistance(%.1f)/TransportRobotWorkDistance(%.1f) 확인 필요"),
+			*GetName(), FailureCount, AtlasWorkDistance, TransportRobotWorkDistance);
+	}
 }
 
 FTransform AStorageShelf::GetSlotMarkerTransform(int32 FloorIndex, int32 SlotIndex) const

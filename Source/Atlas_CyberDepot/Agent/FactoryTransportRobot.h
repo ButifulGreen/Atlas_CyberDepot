@@ -93,6 +93,8 @@ public:
 	virtual bool CanProceedFromWaitbound() const override;
 	// 버그 수정(사용자 지시) — 이 로봇만 제자리 회전 후 이동(TurnInPlaceAngleThreshold/AngularSpeed 사용).
 	virtual bool ShouldTurnInPlaceBeforeMoving() const override { return true; }
+	// 트립 ID 조회가 빗나가는 구간을 목적지 작업존 점유자로 메운다(구현부 주석 참고).
+	virtual AFactoryAgentBase* GetTraceExemptAgent() const override;
 
 	virtual float GetTurnInPlaceAngleThresholdDegrees() const override { return TurnInPlaceAngleThreshold; }
 	virtual float GetTurnInPlaceAngularSpeedDegrees() const override { return TurnInPlaceAngularSpeed; }

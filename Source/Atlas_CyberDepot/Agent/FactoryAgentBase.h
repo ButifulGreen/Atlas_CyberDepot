@@ -87,6 +87,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav")
 	float BlockedRecoveryRetryIntervalSeconds = 2.f;
 
+	// (2026-08-06) 한때 최종 홉 동안 DetourCrowd 스티어링을 끄는 옵션을 뒀었다. "1cm 정밀 도착이 회피 밀림
+	// 때문에 수렴하지 못한다"는 가설이었으나, 실제 원인은 선반 작업 거리가 짧아 작업 지점이 물리적으로
+	// 도달 불가능했던 것이었다(거리를 80으로 늘리자 해소). 회피를 끄면 우회조차 못 해 증상이 즉시
+	// 악화되기만 했으므로 옵션째 제거했다 — 아래 MaxFinalHopRerouteAttempts와 인프라의 시작 시
+	// 도달 가능성 검증이 그 자리를 대신한다.
+
+	// 버그 수정(사용자 리포트, 2026-08-06) — 최종 홉이 물리적으로 막히면 BlockedTimer 안전망이
+	// AbandonWaypointRouteAndReroute를 부르는데, FinalHop 재탐색은 "이미 목표 웨이포인트 위"로 판정돼
+	// 같은 좌표로 같은 이동을 다시 걸 뿐이다(실측 72초 동안 무한 반복, 그 사이 엔진 블록 감지 카운터까지
+	// 매번 리셋돼 실패로 승격되지도 못했다). 이 횟수를 넘기면 재탐색을 포기하고 이동 실패로 승격시켜
+	// 배정을 반납·재큐잉한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|WaypointNav", meta = (ClampMin = "1"))
+	int32 MaxFinalHopRerouteAttempts = 3;
+
 	// Docs/04_Agent_AI.md IsEligibleForQuickCheck()이 참조하지만 어디에도 멤버로 정의돼 있지 않아
 	// 5단계에서 추가 — AIdleWaitingZone::TryReserveSlot/ReleaseSlot이 갱신한다.
 	UPROPERTY(BlueprintReadOnly)
@@ -187,6 +201,12 @@ public:
 	// 트립의 짝을 반환하도록 override해서 트레이스 대상에서 제외한다.
 	virtual AFactoryAgentBase* GetCurrentTripPartner() const { return nullptr; }
 
+	// 버그 수정(사용자 리포트, 2026-08-05) — 안전 트레이스에서 제외할 상대. 기본은 트립 파트너와 같지만,
+	// 배송로봇은 트립 ID 조회가 일시적으로 빗나가는 구간이 있어 목적지 작업존 점유자까지 포함하도록
+	// override한다. "핸드오프 게이팅용 짝"(GetCurrentTripPartner)과 "장애물로 보면 안 되는 상대"는
+	// 서로 다른 판정이라 의도적으로 분리했다 — 게이팅 쪽 의미를 건드리면 Waitbound 통과 조건이 바뀐다.
+	virtual AFactoryAgentBase* GetTraceExemptAgent() const { return GetCurrentTripPartner(); }
+
 	// 버그 수정(사용자 지시) — FinalHop 트레이스가 Broken 상대를 감지했을 때 기본은 Pause(수리 끝날 때까지
 	// 대기)지만, 선반은 칸이 여러 개라 정비 중인 NPC가 접근을 막는 경우 다른 칸으로 재할당하는 게 더
 	// 합리적이다(선반 접근 시에만 해당 — 트레이는 대안이 없어 기본 Pause가 맞다). 아틀라스가 override해
@@ -244,6 +264,11 @@ public:
 	// AFactoryAIController::OnMoveCompleted가 이동 성공 시 호출. 아틀라스/운송로봇이 override해
 	// 도착 후 행동(TransferItem 등)을 트리거한다. 6단계 오케스트레이션 레이어에서 신규 추가.
 	virtual void OnArrivedAtDestination() {}
+
+	// 사용자 리포트(2026-08-05) — 그랩이 엉뚱한 위치에서 트리거되는 원인을 좁히려면 그 순간 그래프 이동이
+	// 어느 단계였는지가 필요하다. 읽기 전용 접근자(파생 클래스의 상시 진단 로그가 참조 — 진단 코드 정리
+	// 시 같이 지우면 EnsureAtWorkLocationOrReapproach가 깨진다).
+	EWaypointTravelPhase GetTravelPhase() const { return TravelPhase; }
 
 	// 사용자 지시(2026-08-05) — 제자리 회전이 목표 각도에 도달한 순간 Tick이 호출한다. 아틀라스가
 	// override해 "대상을 바라본 뒤에" 미뤄둔 그랩 몽타주를 시작하는 데 쓴다. 이동 재요청이 걸린
@@ -408,4 +433,7 @@ private:
 	int32 WaypointReservedUpToIndex = 0;
 	FVector PendingFinalHopTarget = FVector::ZeroVector;
 	EWaypointTravelPhase TravelPhase = EWaypointTravelPhase::None;
+	// MaxFinalHopRerouteAttempts 카운터. 최종 홉에 실제로 도착하면(TryHandleWaypointRouteArrival) 0으로
+	// 되돌아가므로, 한 번쯤 지나가던 로봇에 막혔다가 회복하는 정상 상황은 누적되지 않는다.
+	int32 FinalHopRerouteAttempts = 0;
 };

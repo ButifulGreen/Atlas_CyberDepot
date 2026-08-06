@@ -200,6 +200,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Grab", meta = (ClampMin = "0.0"))
 	float GrabFacingYawToleranceDegrees = 2.f;
 
+	// 사용자 리포트(2026-08-05) — 작업 지점에서 이 반경 밖에 있으면 그랩/배치를 거부한다. 도착 판정은
+	// 1cm지만 회피에 밀려 조금 흔들릴 수 있으므로 넉넉히 잡되, 웨이포인트 평균 간격(실측 약 148)보다는
+	// 작아야 "옆 웨이포인트에서 집는" 오작동을 걸러낼 수 있다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Balance|Grab", meta = (ClampMin = "1.0"))
+	float GrabWorkLocationToleranceRadius = 100.f;
+
 	// (2026-08-04) 한때 여기에 GrabMontageBlendOutSeconds를 두고 되감기와 동시에 블렌드 아웃을 걸었으나,
 	// 정재생↔역재생 사이에 Idle이 비치는 증상의 원인이 아니었음이 확인돼 제거했다. 실제 원인은 엔진의
 	// 자동 블렌드 아웃이 "몽타주 끝나기 BlendOut 시간만큼 전"에 시작된다는 점이었고, 해결은 몽타주 애셋의
@@ -266,6 +272,13 @@ private:
 	// CurrentIKHandRotation을 액터 Yaw에 계속 맞춘다(위 프로퍼티 주석 참고).
 	virtual void Tick(float DeltaTime) override;
 
+	// 사용자 리포트(2026-08-05~06) — ContinueShelfAssignment/ContinueTrayAssignment 진입 조건.
+	// "지금 이 자리에서 작업을 시작해도 되는가"를 판정하고, 이탈해 있으면 재접근까지 걸어준다.
+	// false면 이번 틱은 작업을 진행하지 않는다(재시도 루프가 이어받음).
+	bool EnsureAtWorkLocationOrReapproach();
+
+	// 위 판정의 기준 좌표 — 현재 배정 기준 아틀라스 작업 좌표를 돌려주고, 산출 불가면 false.
+	bool TryGetAtlasWorkLocation(FVector& OutLocation) const;
 	// 사용자 지시(2026-08-05) — 도착 후 바라볼 작업 마커의 월드 위치(트레이=ItemEndMarker,
 	// 선반=진행 중인 슬롯 마커). 대상이 없거나 슬롯 정보가 없으면 false.
 	bool TryGetWorkMarkerLocation(FVector& OutLocation) const;
